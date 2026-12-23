@@ -1,6 +1,6 @@
 # S4 规划：真实账号与服务端数据库
 
-**状态：** 已按独立审查意见修订；S4-A 可以开工。第 3.3 节的登录方式须在 S4-C 前由 owner 确认
+**状态：** 已按独立审查意见修订；S4-A、S4-B 已实现，下一片是 S4-C。登录方式已由 owner 确认（第 3.3 节）
 **日期：** 2026-12-23（同日修订：数据库由 Supabase 改为自有 VPS 上的 SQLite，owner 决定）
 **代码基线：** `fab46ed`（依赖升级 PR #30 合并后）
 **验收标准：** [`.agent/evals/s4-auth-and-database.md`](../../.agent/evals/s4-auth-and-database.md)
@@ -24,7 +24,7 @@
 
 | 事实 | 依据 |
 | --- | --- |
-| 应用层没有任何数据库代码，只有两个 PostgreSQL 迁移文件和它们的测试 | `supabase/migrations/`、`tests/db/`；`src/` 无引用 |
+| 规划时应用层没有任何数据库代码，只有两个 PostgreSQL 迁移文件和它们的测试（S4-B 已删除） | git 历史 |
 | 计算结果里没有 engine 版本和食物库版本 | `src/lib/nutrition/engine.ts` |
 | 保存后“返回确认 → 重算 → 再保存”会记两餐（116 → 232 kcal），且没有删除入口 | 2026-12-23 在 `699813a` 生产构建上用浏览器复现 |
 | 目标 VPS 是 ARM64，同时装有 Node 22 和 Node 24，内存和磁盘充足；同机已有“Node + SQLite + 一次性登录码”的服务在运行 | 2026-12-23 只读查看 |
@@ -39,7 +39,7 @@
 ```
 
 - SQLite 是一个本地文件，不是网络服务。因此 **Next.js 应用必须和数据库在同一台机器上运行**：Vercel 和 Supabase（数据库、Auth）都退出方案。
-- 用 Node 自带的 `node:sqlite`，不加数据库依赖。它在 Node 22 和 24 上的稳定程度不同，S4-B 开工时先查官方文档再定运行版本（CI 与语料基线目前锁定 Node 22）。
+- 用 Node 自带的 `node:sqlite`，不加数据库依赖。官方文档（2026-12-23 查）：Node 24.15 起是候选发布（[1.2](https://nodejs.org/docs/latest-v24.x/api/sqlite.html)），Node 22 仍是开发中（[1.1](https://nodejs.org/docs/latest-v22.x/api/sqlite.html)）。因此**生产用 Node 24**；CI 在 22 和 24 上各跑一遍，语料基线仍以 22 为准。
 - 单进程运行，不做多实例。
 
 ### 3.2 两种运行模式
@@ -53,11 +53,12 @@
 
 `cloud` 模式读取失败时显示错误，不读、不写浏览器本地记录。S4-C 接入登录后、S4-D 完成前，`cloud` 模式不提供保存，不得借用昵称对应的本地存储。
 
-### 3.3 登录（S4-C 前需 owner 确认）
+### 3.3 登录（owner 已确认，2026-12-23）
 
-**推荐：一次性登录码，由管理员生成。** 理由：没有发信服务，邮箱验证码要先配发信域名；首期只有受邀的少数人；同机已有服务用这个做法，可以照搬。
+**一次性登录码，由管理员生成。** 理由：没有发信服务，邮箱验证码要先配发信域名；首期只有受邀的少数人；同机已有服务用这个做法，可以照搬。
 
-- 管理员在服务器上用命令建账号、生成登录码；码 8 位、10 分钟有效、只能用一次。
+- 管理员在服务器上用命令建账号、生成登录码；码 8 位，用密码学安全随机数生成，10 分钟有效。
+- 只能用一次：核销用一条带“未使用且未过期”条件的更新语句，同一个码同时提交两次，只有一次能换到会话。
 - 用户输入登录码换取会话。会话是 32 字节随机数，放在 `HttpOnly` + `Secure` + `SameSite=Lax` 的 cookie 里；数据库只存它的 SHA-256。登录码同样只存哈希。
 - 会话固定 90 天到期。登出只退出当前设备；管理员可以吊销任意会话，**立即生效**。
 - 登录码错误、过期、用过、账号不存在，一律返回同一句话和同一个状态码。
@@ -65,7 +66,7 @@
 - 服务端统一用 `requireUser()`。请求体里的 `user_id` / `owner_id` 一律由严格 schema 拒绝。
 - `cloud` 模式下，`/api/analyze` 和 `/api/nutrition/calculate` 也要登录。
 
-备选：邮箱验证码，需要先有发信域名和发信服务。以后公开注册时再加，不影响数据表。
+邮箱验证码需要先有发信域名和发信服务，公开注册时再加，不影响数据表。
 
 ### 3.4 写请求防跨站与缓存
 
@@ -77,8 +78,8 @@
 
 ```sql
 users(id, display_name, created_at)
-login_codes(code_hash, user_id, expires_at, used_at)
-sessions(id, user_id, token_hash, created_at, expires_at, revoked_at)
+login_codes(code_hash, user_id, expires_at, used_at)                        -- S4-C
+sessions(id, user_id, token_hash, created_at, expires_at, revoked_at)       -- S4-C
 meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revision, created_at, updated_at,
       primary key (owner_id, id))
 ```
@@ -155,11 +156,11 @@ meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revis
 
 ### S4-B 数据库
 
-连接、表结构升级、`users` 与 `meals` 表、`meals` 模块，以及对应测试，在 CI 的现有 job 里跑，不需要数据库服务。登录相关的表和代码不在这一片，因为登录方式还没确认。
+连接、表结构升级、`users` 与 `meals` 表、`meals` 模块，以及对应测试，在 CI 的现有 job 里跑，不需要数据库服务。登录相关的表和代码放在 S4-C。
 
-等价测试通过后，**同一个 PR 删除** `supabase/`、`tests/db/`、`scripts/test-db-owner-integrity.sh`：它们只服务于已放弃的 PostgreSQL 方案。历史见 git。
+同一个 PR 删除了 `supabase/`、`tests/db/`、`scripts/test-db-owner-integrity.sh`：它们只服务于已放弃的 PostgreSQL 方案。历史见 git。
 
-开工前先核实：`node:sqlite` 在 Node 22 / 24 的官方稳定性说明；目标机的 `sqlite3` 命令行版本较旧，不支持 `STRICT` 表（需 3.37 以上），建表语句和备份方式要与之兼容。
+表用 `STRICT`（严格类型）。目标机自带的 `sqlite3` 命令行太旧，打不开这种表，所以管理和备份都走 Node，不用那个命令行。
 
 ### S4-C 登录
 
@@ -172,7 +173,7 @@ meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revis
 ### S4-E 部署与双账号验收
 
 - 用 Next.js standalone 产物部署，systemd 运行，反向代理提供 HTTPS。产物按 linux-arm64 构建（`sharp` 是原生包），在 CI 构建，**不在生产机上构建**。
-- 每晚备份到另一台机器，保留 90 天；备份时服务不停，必须用能得到一致快照的方式，不直接复制数据库文件。
+- 每晚备份到另一台机器，保留 90 天；备份时服务不停，用 `node:sqlite` 自带的 `backup()` 得到一致快照，不直接复制数据库文件。
 - **上线前做一次恢复演练**：从备份恢复到空文件，核对用户数、餐食数和归属。没有演练过的备份不算备份。
 - 用两个真实测试账号互读、互改、互删，全部必须失败；手机宽度走完整流程；第二台设备能看到记录。
 
@@ -201,8 +202,6 @@ meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revis
 | 项 | 推荐 | 什么时候要 |
 | --- | --- | --- |
 | 数据库 | **已定**：自有 VPS + SQLite（owner，2026-12-23） | — |
-| 登录方式 | 管理员生成一次性登录码，仅限邀请 | S4-C 前 |
+| 登录方式 | **已定**：管理员生成一次性登录码，仅限邀请（owner，2026-12-23） | — |
 | 访问域名 | 自有域名下的一个子域名 | S4-E 前 |
 | 独立审查 | 新的数据库和登录部分没有被审过，S4-C 写完后、合并前再审一次，只审这两块 | S4-C 合并前 |
-
-S4-A 和 S4-B 不依赖以上未定项。

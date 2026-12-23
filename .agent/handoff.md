@@ -11,7 +11,7 @@
 - 源码 60 个跟踪文件，src 合计 8696 行。
 
 ## Next Steps
-0. **S4**：下一步 S4-B（SQLite 数据层，见规划第 4 节）。S4-C 前要 owner 确认登录方式（推荐：管理员发一次性登录码），S4-C 合并前对数据库和登录再审一次。下面第 3、4 条已在 S4-A 完成；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
+0. **S4**：S4-B 已实现，下一步 S4-C（登录方式已确认：管理员发一次性登录码）。S4-C 合并前对数据库和登录做独立审查。下面第 3、4 条已在 S4-A 完成；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
 1. **本轮没找到可删的死路径**——这是合法结论，不是没查。粗筛出的 4 个「零引用」候选逐个核过：
    - `src/app/api/analyze/route.ts`、`src/app/api/nutrition/calculate/route.ts`、`src/app/manifest.ts` = **Next.js 文件路由/约定文件，属判据4 的「动态入口」**，没有 import 不等于没人调用。
    - `src/lib/evaluation/meal-corpus.ts`（821 行）= 被 `npm run measure:catalog-baseline` 和 `docs/proposals/S3.5-food-resolution-usability.md` + `fixtures/meal-corpus/README.md` 契约引用 → **保留**。

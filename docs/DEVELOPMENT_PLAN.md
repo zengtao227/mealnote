@@ -1,7 +1,7 @@
 # MealNote 开发计划
 
 **目标：** 先把当前可运行 demo 的安全、数据正确性和审计边界闭合，再接入真实账号、云端持久化和真实 AI。
-**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划已按独立审查意见修订（数据库改为自有 VPS 上的 SQLite），S4-A、S4-B、S4-C 已合并；S4-D 已实现，未合并；下一步 S4-E 部署。
+**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划已按独立审查意见修订（数据库改为自有 VPS 上的 SQLite），S4-A 到 S4-E 已合并并上线；下一步是上线后的独立审查。
 **最后复核：** 2026-12-23
 **工作方式：** 垂直切片、每步可运行、每个不确定性都保留回退；不为了“生产感”提前引入复杂基础设施。
 
@@ -344,7 +344,7 @@ npm run build
 
 ## 8. 下一步
 
-S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。S3.5-E 形成性真人测试由 owner 于 2026-12-23 豁免，没有执行，不得标为 PASS。[S4 规划](proposals/S4-auth-and-database.md) 的独立审查意见已处理，按 S4-A → S4-E 分片开发。
+S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。S3.5-E 形成性真人测试由 owner 于 2026-12-23 豁免，没有执行，不得标为 PASS。[S4 规划](proposals/S4-auth-and-database.md) 的独立审查意见已处理，S4-A 到 S4-E 已于 2026-12-23 全部合并并上线，上线后的独立审查待做。
 
 `source_evidence` 与 provider contract 的 evidence-mismatch case 仍是必须完成的真实模型信任门，但不阻塞 S4；它们必须在 S5 配置真实 key 前完成。PR #15 已覆盖其余现有 provider contract，但没有运行真实模型。
 

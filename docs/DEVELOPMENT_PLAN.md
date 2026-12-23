@@ -1,7 +1,7 @@
 # MealNote 开发计划
 
 **目标：** 先把当前可运行 demo 的安全、数据正确性和审计边界闭合，再接入真实账号、云端持久化和真实 AI。
-**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划已按独立审查意见修订（数据库改为自有 VPS 上的 SQLite），S4-A 已实现，下一步 S4-B。
+**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划已按独立审查意见修订（数据库改为自有 VPS 上的 SQLite），S4-A、S4-B 已实现，下一步 S4-C。
 **最后复核：** 2026-12-23
 **工作方式：** 垂直切片、每步可运行、每个不确定性都保留回退；不为了“生产感”提前引入复杂基础设施。
 
@@ -22,7 +22,7 @@
 - 本地 demo 可完成：登录 → 文本/语音/照片输入 → 结构化候选 → 用户修改 → Nutrition Engine → `localStorage` 保存 → 今日汇总；
 - AI 输出使用严格 schema，模型返回的 kcal/宏量营养字段不会成为系统真值；
 - OpenAI Responses API provider 已有服务端实现，但尚未用真实 key 做质量验收；
-- Supabase/PostgreSQL schema、RLS 与 owner-integrity migration 仍在仓库里，但从未连接应用；2026-12-23 owner 改用 SQLite，它们在 S4-B 有等价测试后删除；
+- 数据层已改为 SQLite（S4-B），尚未接到接口和页面；从未连接应用的 Supabase/PostgreSQL 文件已删除，历史见 git；
 - Next.js 已在 PR #3 从 16.2.7 升级到 16.3.3，并在 Node.js 22 / Linux 上通过 clean lockfile、`npm ci`、lint、typecheck、unit tests、production build 和 `npm audit` 0 vulnerabilities；
 - S1 已在 PR #5 闭合跨表 owner integrity，并在 PostgreSQL 15.19 上通过顺序、特权/RLS-bypass、并发和失败迁移回滚测试；PR #5 已合并到 `main` commit `bbb7314970596bd3a753b94ebbdd119ea4027a19`；
 - S2 PR #6 首轮独立审查在 head `575b87bb75cf98af3cfe48f1a183e07f8eb3a435` 找到 2 个 P1 和 1 个 P2：在途计算旧响应覆盖新编辑、heuristic substring 把复合名称升级成可信 canonical、direct API provenance 被描述得比实际可验证性更强；这些 finding 已修复；
@@ -284,7 +284,7 @@ Local persistence accepts the previous raw `SavedMeal[]` format only after stric
 
 详细规划：[`docs/proposals/S4-auth-and-database.md`](proposals/S4-auth-and-database.md)（独立审查意见已处理）。
 
-只有 S1/S2/S3 的边界完成后开始真实账号接入。S1 的跨表归属约束属于 PostgreSQL 方案；SQLite 方案一餐一行、主键带 owner，不存在跨 owner 的表间引用，隔离由 S4-B 的双用户测试重新证明。
+只有 S1/S2/S3 的边界完成后开始真实账号接入。S1 的跨表归属约束属于 PostgreSQL 方案；SQLite 方案一餐一行、主键带 owner，不存在跨 owner 的表间引用，隔离已由 S4-B 的双用户测试重新证明。
 
 ### S5 — 真实 OpenAI quality slice
 

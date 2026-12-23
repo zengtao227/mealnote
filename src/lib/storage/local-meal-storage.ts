@@ -78,7 +78,7 @@ const savedNutritionItemSchema = z
     message: "invalid nutrition range",
   });
 
-const savedNutritionResultSchema = z
+export const savedNutritionResultSchema = z
   .object({
     items: z.array(savedNutritionItemSchema).min(1).max(20),
     totals: nutrientTotalsSchema,
@@ -93,7 +93,7 @@ const savedNutritionResultSchema = z
     message: "invalid meal nutrition range",
   });
 
-const canonicalIsoDateSchema = z.string().refine((value: string) => {
+export const canonicalIsoDateSchema = z.string().refine((value: string) => {
   const parsedDate = new Date(value);
   return Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString() === value;
 }, "invalid canonical ISO date");

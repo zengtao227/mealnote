@@ -5,12 +5,14 @@ const MAX_GRAMS: number = 5000;
 
 /** The typed weight stays beside the item so it can be empty while editing without becoming data. */
 export interface ReviewDraftItem {
+  /** Stable identity for rendering; the food name and position both change while reviewing. */
+  id: string;
   input: NutritionInputItem;
   gramsText: string;
 }
 
 export function createReviewDraftItem(input: NutritionInputItem): ReviewDraftItem {
-  return { input, gramsText: String(input.estimated_grams) };
+  return { id: crypto.randomUUID(), input, gramsText: String(input.estimated_grams) };
 }
 
 export function parseGramsText(text: string): number | undefined {
@@ -24,6 +26,7 @@ export function parseGramsText(text: string): number | undefined {
 export function editGramsText(draft: ReviewDraftItem, gramsText: string): ReviewDraftItem {
   const grams: number | undefined = parseGramsText(gramsText);
   return {
+    ...draft,
     input:
       grams === undefined
         ? draft.input

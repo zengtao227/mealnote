@@ -9,7 +9,7 @@
 - [x] AI 输出使用严格 schema，Nutrition Engine 不把模型营养值当真值。
 - [x] 数据模型支持模型替换、食物/菜谱/个人份量和营养结果归本系统所有。
 - [x] PWA 清单、移动端布局、键盘可达性和 44px 触控目标就绪。
-- [x] 所有修改仅位于 `/Users/zengtao/Doc/My code/mealnote`。
+- [x] 所有修改仅位于 项目根目录。
 
 ## Verification
 - Command: `npm run lint`

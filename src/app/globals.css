@@ -251,6 +251,80 @@ summary:focus-visible {
   background: rgba(255, 255, 255, 0.08) !important;
 }
 
+.today-meals {
+  padding: 0 20px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.today-meals summary {
+  min-height: 48px;
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.today-meals ul {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+
+.today-meals li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.today-meals li > button,
+.removal-confirm {
+  flex: 0 0 auto;
+}
+
+.removal-confirm {
+  display: flex;
+  gap: 16px;
+}
+
+.today-meals li strong,
+.today-meals li span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.today-meals li strong {
+  font-size: 14px;
+}
+
+.today-meals li span,
+.source-text span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.source-text {
+  margin: 0 0 16px;
+  padding-left: 12px;
+  border-left: 3px solid var(--color-border);
+}
+
+.source-text p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.field-error {
+  margin: 8px 0 0;
+  color: var(--color-error);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .workbench {
   min-height: 440px;
   overflow: hidden;

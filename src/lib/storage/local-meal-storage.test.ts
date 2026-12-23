@@ -8,6 +8,8 @@ import {
   mealsKeyForProfile,
   parseSavedMeals,
   readSavedMeals,
+  removeMeal,
+  saveMeal,
   writeSavedMeals,
 } from "@/lib/storage/local-meal-storage";
 
@@ -213,5 +215,66 @@ describe("local meal storage", () => {
       expect(localPersistenceErrorMessage(error)).toContain("本餐内容仍保留");
       expect(localPersistenceErrorMessage(error)).not.toContain("quota internals");
     }
+  });
+});
+
+function conflictCode(action: () => unknown): string | undefined {
+  try {
+    action();
+  } catch (error: unknown) {
+    return error instanceof LocalPersistenceError ? error.code : "unexpected-error";
+  }
+  return undefined;
+}
+
+describe("saving, updating and removing one meal", () => {
+  const otherMeal: SavedMeal = { ...validMeal, id: "meal-2", input_text: "一碗米饭" };
+  const editedMeal: SavedMeal = { ...validMeal, input_text: "改过的半碗米饭" };
+
+  it("updates in place so an edited meal is still counted once", () => {
+    const storage = new FakeStorage();
+    saveMeal(storage, "alice", validMeal, "create");
+    saveMeal(storage, "alice", otherMeal, "create");
+
+    expect(saveMeal(storage, "alice", editedMeal, "update")).toEqual([otherMeal, editedMeal]);
+    expect(readSavedMeals(storage, "alice")).toEqual([otherMeal, editedMeal]);
+  });
+
+  it("does not add a second copy or overwrite when the same meal is created twice", () => {
+    const storage = new FakeStorage();
+    saveMeal(storage, "alice", validMeal, "create");
+
+    expect(conflictCode(() => saveMeal(storage, "alice", editedMeal, "create"))).toBe("conflict");
+    expect(readSavedMeals(storage, "alice")).toEqual([validMeal]);
+  });
+
+  it("does not bring back a meal that another tab removed", () => {
+    const storage = new FakeStorage();
+    saveMeal(storage, "alice", validMeal, "create");
+    removeMeal(storage, "alice", validMeal.id);
+
+    expect(conflictCode(() => saveMeal(storage, "alice", editedMeal, "update"))).toBe("conflict");
+    expect(readSavedMeals(storage, "alice")).toEqual([]);
+  });
+
+  it("removes only the requested meal of the requested profile", () => {
+    const storage = new FakeStorage();
+    writeSavedMeals(storage, "alice", [otherMeal, validMeal]);
+    writeSavedMeals(storage, "bob", [validMeal]);
+
+    expect(removeMeal(storage, "alice", validMeal.id)).toEqual([otherMeal]);
+    expect(readSavedMeals(storage, "bob")).toEqual([validMeal]);
+  });
+
+  it("leaves stored bytes unchanged when an update or removal cannot be written", () => {
+    const storage = new FakeStorage();
+    writeSavedMeals(storage, "alice", [validMeal]);
+    const key = mealsKeyForProfile("alice");
+    const before = storage.values.get(key);
+    storage.setFailure = new Error("quota");
+
+    expect(conflictCode(() => saveMeal(storage, "alice", editedMeal, "update"))).toBe("write-failed");
+    expect(conflictCode(() => removeMeal(storage, "alice", validMeal.id))).toBe("write-failed");
+    expect(storage.values.get(key)).toBe(before);
   });
 });

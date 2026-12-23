@@ -206,18 +206,6 @@ function isNameCharacter(character: string | undefined): boolean {
   return character !== undefined && /[\p{Script=Han}A-Za-z]/u.test(character);
 }
 
-function isTokenCharacter(character: string | undefined): boolean {
-  return character !== undefined && /[\p{Script=Han}A-Za-z0-9]/u.test(character);
-}
-
-function hasHardBoundaryBefore(text: string, index: number): boolean {
-  return index <= 0 || !isTokenCharacter(text[index - 1]);
-}
-
-function hasHardBoundaryAfter(text: string, index: number): boolean {
-  return index >= text.length || !isTokenCharacter(text[index]);
-}
-
 const EXPLICIT_MENTION_DELIMITERS: Set<string> = new Set([
   ",",
   "，",
@@ -919,26 +907,78 @@ function mentionToCandidate(
   };
 }
 
-export function analyzeWithHeuristics(request: AnalysisRequest): MealAnalysis {
+export class NoFoodRecognizedError extends Error {
+  constructor() {
+    super("没有识别到食物库里的食物。可以从食物库手动添加，或返回修改描述。");
+    this.name = "NoFoodRecognizedError";
+  }
+}
+
+function collectRawMentions(text: string): ProfileMention[] {
   const allTrustedProfiles: HeuristicProfile[] = FOOD_PROFILES.map(toHeuristicProfile);
   const specificMentions: ProfileMention[] = preferLongestContainedTrustedName(
     allTrustedProfiles.flatMap((profile: HeuristicProfile) =>
-      findProfileMentions(request.text, profile, "trusted-profile"),
+      findProfileMentions(text, profile, "trusted-profile"),
     ),
   );
   const broadMentions: ProfileMention[] = BROAD_CANDIDATE_PROFILES.flatMap(
-    (profile: HeuristicProfile) => findProfileMentions(request.text, profile, "broad-profile"),
+    (profile: HeuristicProfile) => findProfileMentions(text, profile, "broad-profile"),
   ).filter(
     (mention: ProfileMention) =>
       !broadMentionCoveredBySpecificMention(mention, specificMentions),
   );
-  const rawMentions: ProfileMention[] = [...specificMentions, ...broadMentions].sort(
+  return [...specificMentions, ...broadMentions].sort(
     (left: ProfileMention, right: ProfileMention) =>
       left.start - right.start || right.alias.length - left.alias.length,
   );
+}
 
+const NON_FOOD_WORDS_PATTERN: RegExp = new RegExp(
+  [
+    PORTION_CORE_SOURCE,
+    OIL_LEVEL_SOURCE,
+    "今天|昨天|早上|中午|下午|晚上|早餐|午餐|晚餐|早饭|午饭|晚饭|夜宵|加餐|我",
+    "大概|大约|约|差不多|左右|吃了|吃|喝了|喝",
+    ...SORTED_MENTION_JOINERS,
+  ].join("|"),
+  "gi",
+);
+
+/**
+ * Display hint only: punctuation-separated fragments without any mention. A fragment that mixes a
+ * known and an unknown food is not reported, so an empty result never proves full recognition.
+ */
+export function findUnmatchedSegments(text: string): string[] {
+  const mentions: ProfileMention[] = collectRawMentions(text);
+  const segments: string[] = [];
+  let segmentStart: number = 0;
+  for (let index: number = 0; index <= text.length; index += 1) {
+    const isDecimalPoint: boolean =
+      text[index] === "." && /\d/.test(text[index - 1] ?? "") && /\d/.test(text[index + 1] ?? "");
+    const isBoundary: boolean =
+      index === text.length ||
+      /[\r\n]/.test(text[index]) ||
+      (EXPLICIT_MENTION_DELIMITERS.has(text[index]) && !isDecimalPoint);
+    if (!isBoundary) {
+      continue;
+    }
+    const segment: string = text.slice(segmentStart, index).trim();
+    const hasMention: boolean = mentions.some(
+      (mention: ProfileMention) => mention.start < index && mention.end > segmentStart,
+    );
+    const mayNameFood: boolean = /[\p{L}\p{N}]/u.test(segment.replace(NON_FOOD_WORDS_PATTERN, ""));
+    if (!hasMention && mayNameFood) {
+      segments.push(segment);
+    }
+    segmentStart = index + 1;
+  }
+  return segments;
+}
+
+export function analyzeWithHeuristics(request: AnalysisRequest): MealAnalysis {
+  const rawMentions: ProfileMention[] = collectRawMentions(request.text);
   if (rawMentions.length === 0) {
-    throw new Error("本地演示暂未识别出食物。请补充菜名，或配置 OpenAI API 进行图片识别。");
+    throw new NoFoodRecognizedError();
   }
 
   const anchors: ProfileMention[] = buildMentionAnchors(rawMentions);

@@ -4,6 +4,7 @@
 - 2026-09-16：用瘦身判据对**真实代码**做了第一次审查（此前只用 `scratch_probe.ts` 探针验证机制）。
 
 ## Current State
+- 2026-12-23：PR #30 升级依赖，`npm audit` 清零，owner 同意在冻结期内做；业务代码未改。更新锁文件用 `npx npm@11`：npm 10.9.3 解析 vitest 4.1.12 会报 `edgesOut` 内部错误，`npm ci` 不受影响。
 - 2026-12-23：owner 决定删除 lean-review 试点（脚本、测试、hook 配置、验收文档），与另一试点仓同步删除；历史见 git。
 - 源码 60 个跟踪文件，src 合计 8696 行。
 

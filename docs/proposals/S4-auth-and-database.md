@@ -1,6 +1,6 @@
 # S4 规划：真实账号与服务端数据库
 
-**状态：** 已按独立审查意见修订；S4-A 到 S4-D 已合并，S4-E 部署中。登录方式已由 owner 确认（第 3.3 节）
+**状态：** 已按独立审查意见修订；S4-A 到 S4-E 已合并并上线（2026-12-23）。登录方式已由 owner 确认（第 3.3 节）
 **日期：** 2026-12-23（同日修订：数据库由 Supabase 改为自有 VPS 上的 SQLite，owner 决定）
 **代码基线：** `fab46ed`（依赖升级 PR #30 合并后）
 **验收标准：** [`.agent/evals/s4-auth-and-database.md`](../../.agent/evals/s4-auth-and-database.md)
@@ -209,5 +209,5 @@ meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revis
 | --- | --- | --- |
 | 数据库 | **已定**：自有 VPS + SQLite（owner，2026-12-23） | — |
 | 登录方式 | **已定**：管理员生成一次性登录码，仅限邀请（owner，2026-12-23） | — |
-| 访问域名 | 自有域名下的一个子域名 | S4-E 前 |
-| 独立审查 | 数据库与登录已审（S4-C 合并前）。S4-C 的审查后修复和 S4-D 再审一次，说明见 `docs/reviews/S4-D-codex-review.md` | S4-E 上线前 |
+| 访问域名 | **已定**：自有域名下的一个子域名（真实地址不写进公开仓库） | — |
+| 独立审查 | 数据库与登录已审（S4-C 合并前）。S4-C 的审查后修复、S4-D 和 S4-E 上线后统一审一次（owner，2026-12-23），说明见 `docs/reviews/S4-D-codex-review.md` | 上线后 |

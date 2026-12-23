@@ -1,23 +1,23 @@
-# 审查说明：S4-D 保存与历史，及 S4-C 的审查后修复
+# 审查说明：S4-D 保存与历史、S4-E 部署，及 S4-C 的审查后修复
 
-上线（S4-E）前的独立审查。
+上线后的独立审查。owner 2026-12-23 决定先合并上线，最后统一审查，有问题再修。
 
 ## 范围
 
 - **S4-C 审查后修复**（已合并，未复审）：`git diff c06821c..79c5edf`。对应 `docs/reviews/S4-BC-codex-review.md` 末尾处理表的 R3、R8、R9。
-- **S4-D**：`git diff 5cdd4e6..feat/s4d-meals`。主要文件：
+- **S4-D**：`git diff 5cdd4e6..b3f02b4`。主要文件：
   - 服务端：`src/app/api/meals/`、`src/lib/server/{meal-request,meal-repository,nutrition-version,request-access}.ts`、`src/app/api/nutrition/calculate/route.ts`
   - 页面：`src/lib/storage/{meal-store,local-day}.ts`、`src/components/{meal-workbench,meal-history}.tsx`
-- 规划：`docs/proposals/S4-auth-and-database.md` 3.6–3.8；验收：`.agent/evals/s4-auth-and-database.md`。
+- **S4-E**：`git diff 98caf35..de02411`（线上运行的就是 `de02411`）。主要文件：`deploy/`、`scripts/backup.ts`、`.github/workflows/ci.yml`、`next.config.ts`、`src/lib/server/auth.ts` 的 `LoginFailureLimit`、`src/app/api/auth/login/route.ts`。
+- 规划：`docs/proposals/S4-auth-and-database.md` 3.3、3.6–3.8 和 S4-E；验收：`.agent/evals/s4-auth-and-database.md`。
 
 ## 只读约束
 
-不改文件，不提交，不推送，不部署，不连接任何服务器。可以在本机临时目录跑测试。
+不改文件，不提交，不推送，不部署，不连接任何服务器，也不对线上网址发请求。可以在本机临时目录跑测试。
 
 ## 已定事项，不重审
 
 - 自有 VPS + SQLite；一次性登录码；S4-B/C 审查中结论为“同意”的项。
-- 登录接口按来源限流、文件权限、先建库再启动，都在 S4-E 做。
 - 首次保存响应丢失、别处又删掉后，再点保存会重新记下（规划 3.6 已接受）。
 - 删除不核对 `revision`；本地演示的记录不自动导入账号。
 
@@ -31,8 +31,11 @@
 - **R6 日期**：跨午夜、夏令时、两台设备时区不同时，“今天”和历史归属是否正确？
 - **R7 错误处理**：数据库错误会不会泄露？读取失败时页面会不会把“没读到”显示成“没有记录”？
 - **R8 本地演示**：改用统一存储边界后，旧记录和原有行为有没有受影响？
-- **R9 测试与过度设计**：哪些测试会假通过？哪些内容可以删掉而不影响目标？
+- **R9 登录限流**：来源地址取自反向代理写入的 `X-Real-IP`。能否伪造或绕过？共用出口、IPv6 换地址时会怎样？单来源 10 次、全站 300 次（都是 10 分钟）是否合适？
+- **R10 部署与权限**：systemd 单元、管理命令、配置文件权限有没有多给权限或泄露信息？部署包里有没有不该带的东西？
+- **R11 备份与恢复**：备份是否一致？中途失败会不会留下看似正常的坏备份，或误删旧备份？恢复步骤照做能不能成功？
+- **R12 测试与过度设计**：哪些测试会假通过？哪些内容可以删掉而不影响目标？
 
 ## 输出格式
 
-每项给出：结论（同意 / 需修改 / 观察）、依据（文件与行号）、具体失败场景、最小修改建议。没有触发路径的理论缺口标“观察”，不列为必修。最后给总结论：可以上线 / 修改后上线 / 不建议上线。
+每项给出：结论（同意 / 需修改 / 观察）、依据（文件与行号）、具体失败场景、最小修改建议。没有触发路径的理论缺口标“观察”，不列为必修。最后给总结论：可以继续运行 / 尽快修改 / 建议先下线。

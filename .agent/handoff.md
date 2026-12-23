@@ -11,7 +11,7 @@
 - 源码 60 个跟踪文件，src 合计 8696 行。
 
 ## Next Steps
-0. **S4**：S4-A/B/C 已合并（PR #31、#33、#34）。S4-D 已实现（分支 `feat/s4d-meals`），**停在：等 owner 决定合并**。上线前要独立审查，说明在 `docs/reviews/S4-D-codex-review.md`。之后是 S4-E：先由 owner 定子域名；上线前置条件见规划 S4-E。下面第 3、4 条已在 S4-A 完成；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
+0. **S4**：S4-A 到 S4-E 已合并并上线（线上版本 `de02411`，部署方法见 `deploy/README.md`；网址和服务器信息只记在 owner 的基础设施登记里，不写进公开仓库）。**停在：等 owner 把 `docs/reviews/S4-D-codex-review.md` 交给 Codex 做上线后审查**，结果逐条核实后再修。之后是 S5 前的 `source_evidence`。下面第 3、4 条已在 S4-A 完成；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
 1. **本轮没找到可删的死路径**——这是合法结论，不是没查。粗筛出的 4 个「零引用」候选逐个核过：
    - `src/app/api/analyze/route.ts`、`src/app/api/nutrition/calculate/route.ts`、`src/app/manifest.ts` = **Next.js 文件路由/约定文件，属判据4 的「动态入口」**，没有 import 不等于没人调用。
    - `src/lib/evaluation/meal-corpus.ts`（821 行）= 被 `npm run measure:catalog-baseline` 和 `docs/proposals/S3.5-food-resolution-usability.md` + `fixtures/meal-corpus/README.md` 契约引用 → **保留**。

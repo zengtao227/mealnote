@@ -1,14 +1,10 @@
 # Handoff — mealnote
 
 ## Completed
-- 2026-09-17：Lean Review v2 冻结并合并 main（`e1fa8ee`）：Stop 提示改为「新增能力/组件/依赖/责任层/状态/配置/补偿机制时才做方向判断」，`--outcome` 不再预设 none，`unverified`（审完、方向待批）与 `pause`（审查缺用户输入）分开。镜像 md5 `85a02e64…`。4 个真实任务试运行无 Medium；真实 receipt outcome 待解冻后自然观察。
-- 2026-09-16：同步最终两项 Medium 修复：非代码改动不再使 receipt 失效；hook 内部异常可观测并写 error 日志。镜像 md5 `e2cd81a2…`。
-- 2026-09-16：接入 lean review auto-check 试点（分支 `feat/lean-review-pilot`，commit `99902a3`）。八项场景实测通过。
 - 2026-09-16：用瘦身判据对**真实代码**做了第一次审查（此前只用 `scratch_probe.ts` 探针验证机制）。
-- 2026-09-16：同步修复 lean-review 三个边界：staged index 指纹、rename/copy `-z` 解析、scope 回到 0 后清失效 pending；与 codex-remaining 镜像 md5 `308ece13…`，定向与核心回归全绿。
 
 ## Current State
-- lean review 试点（PR #18）与 v2 均已合并 main。日志 `.agent/lean-review/log.jsonl`（gitignore）。
+- 2026-12-23：owner 决定删除 lean-review 试点（脚本、测试、hook 配置、验收文档），与另一试点仓同步删除；历史见 git。
 - 源码 60 个跟踪文件，src 合计 8696 行。
 
 ## Next Steps

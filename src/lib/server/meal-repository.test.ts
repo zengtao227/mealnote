@@ -155,6 +155,19 @@ describe("updateMeal", () => {
     expect(rowsOf(ALICE)).toEqual(before);
   });
 
+  it("treats a retry of an update that already arrived as success", () => {
+    createMeal(database, ALICE, newMeal());
+    const next = content("饺子", "饺子");
+    updateMeal(database, ALICE, MEAL_ID, 1, next);
+    const before = rowsOf(ALICE);
+
+    expect(updateMeal(database, ALICE, MEAL_ID, 1, next)).toMatchObject({
+      status: "updated",
+      meal: { raw_input: "饺子", revision: 2 },
+    });
+    expect(rowsOf(ALICE)).toEqual(before);
+  });
+
   it("does not bring back a deleted meal", () => {
     createMeal(database, ALICE, newMeal());
     deleteMeal(database, ALICE, MEAL_ID);

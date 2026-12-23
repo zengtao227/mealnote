@@ -28,7 +28,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { AccountSignIn, type AccountUser } from "@/components/account-sign-in";
+import { AccountSignIn } from "@/components/account-sign-in";
+import { MealHistory } from "@/components/meal-history";
 import { ACCOUNT_HEADER } from "@/lib/http/account-header";
 import type { InputSource, MealAnalysis, OilLevel } from "@/lib/ai/meal-analysis-schema";
 import type { NutritionResult } from "@/lib/nutrition/engine";
@@ -53,17 +54,23 @@ import {
   searchFoodProfiles,
   type FoodProfileSearchResult,
 } from "@/lib/nutrition/food-database";
+import { localDay } from "@/lib/storage/local-day";
 import {
-  LocalPersistenceError,
   localPersistenceErrorMessage,
   readLocalProfileName,
-  readSavedMeals,
   removeLocalProfileName,
-  removeMeal,
-  saveMeal,
   writeLocalProfileName,
   type SavedMeal,
 } from "@/lib/storage/local-meal-storage";
+import {
+  createAccountMealStore,
+  createLocalMealStore,
+  MealStoreError,
+  type AccountProblem,
+  type AccountUser,
+  type MealStore,
+  type NutritionVersion,
+} from "@/lib/storage/meal-store";
 
 type WorkbenchStage = "input" | "confirm" | "result";
 type InputMode = "text" | "voice" | "image";
@@ -77,11 +84,16 @@ interface MealDraft {
   id: string;
   created_at: string;
   saved: boolean;
+  /** Set by the server; the local demo has none. */
+  revision?: number;
 }
 
-interface AccountProblem {
-  code?: string;
-  user?: AccountUser;
+/** Today and the day being viewed are kept apart: the summary always shows today. */
+interface MealRecords {
+  today: string;
+  todayMeals: SavedMeal[];
+  day: string;
+  dayMeals: SavedMeal[];
 }
 
 interface AnalysisApiResponse extends AccountProblem {
@@ -94,6 +106,7 @@ interface AnalysisApiResponse extends AccountProblem {
 
 interface NutritionApiResponse extends AccountProblem {
   nutrition?: NutritionResult;
+  version?: NutritionVersion;
   error?: string;
 }
 
@@ -149,6 +162,10 @@ function formatProvider(provider: string | undefined): string {
   return provider ? labels[provider] ?? provider : "结构化识别";
 }
 
+function mealStoreErrorMessage(error: unknown): string {
+  return error instanceof MealStoreError ? error.message : "操作失败，请重试。";
+}
+
 function createMealDraft(): MealDraft {
   return { id: crypto.randomUUID(), created_at: new Date().toISOString(), saved: false };
 }
@@ -184,6 +201,10 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
   const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const analysisGuardRef = useRef<RequestRevisionGuard>(new RequestRevisionGuard());
   const calculationGuardRef = useRef<RequestRevisionGuard>(new RequestRevisionGuard());
+  const saveGuardRef = useRef<RequestRevisionGuard>(new RequestRevisionGuard());
+  const recordsGuardRef = useRef<RequestRevisionGuard>(new RequestRevisionGuard());
+  const mealStoreRef = useRef<MealStore | undefined>(undefined);
+  const mealDraftIdRef = useRef<string | undefined>(undefined);
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [profileName, setProfileName] = useState<string | null>(null);
   const [loginName, setLoginName] = useState<string>("");
@@ -199,15 +220,23 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
   const [error, setError] = useState<string | undefined>();
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
-  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
+  const [nutritionVersion, setNutritionVersion] = useState<NutritionVersion | undefined>();
+  const [records, setRecords] = useState<MealRecords | undefined>();
+  const [recordsError, setRecordsError] = useState<string | undefined>();
   const [mealDraft, setMealDraft] = useState<MealDraft | undefined>();
-  const [justSaved, setJustSaved] = useState<boolean>(false);
-  const [pendingRemovalId, setPendingRemovalId] = useState<string | undefined>();
-  const [historyError, setHistoryError] = useState<string | undefined>();
+  const [savedDay, setSavedDay] = useState<string | undefined>();
+  const [isSaving, setIsSaving] = useState<boolean>(false);
   const [catalogSearchOpen, setCatalogSearchOpen] = useState<boolean>(false);
   const [catalogQuery, setCatalogQuery] = useState<string>("");
   const [catalogAddedFoodName, setCatalogAddedFoodName] = useState<string | undefined>();
   const [focusItemIndex, setFocusItemIndex] = useState<number | undefined>();
+
+  const showAccount = useEffectEvent((user: AccountUser): void => acceptAccount(user));
+  const openLocalRecords = useEffectEvent((name: string): void => openMealStore(createLocalMealStore(window.localStorage, name)));
+
+  useEffect(() => {
+    mealDraftIdRef.current = mealDraft?.id;
+  }, [mealDraft]);
 
   useEffect(() => {
     const loadStoredData = (): void => {
@@ -217,19 +246,13 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
         setProfileName(storedProfile);
       } catch (storageError: unknown) {
         setProfileName(null);
-        setSavedMeals([]);
         setError(localPersistenceErrorMessage(storageError));
         setHydrated(true);
         return;
       }
 
       if (storedProfile) {
-        try {
-          setSavedMeals(readSavedMeals(window.localStorage, storedProfile));
-        } catch (storageError: unknown) {
-          setSavedMeals([]);
-          setError(localPersistenceErrorMessage(storageError));
-        }
+        openLocalRecords(storedProfile);
       }
       setHydrated(true);
     };
@@ -238,8 +261,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
         const response: Response = await fetch("/api/auth/session", { signal });
         const body = (await response.json()) as { user?: AccountUser };
         if (response.ok && body.user) {
-          draftOwnerIdRef.current = body.user.id;
-          setProfileName(body.user.display_name);
+          showAccount(body.user);
         } else if (response.status !== 401) {
           setError("暂时读不到账号信息，请刷新页面重试。");
         }
@@ -278,8 +300,10 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     }
     if (body.user && body.user.id !== shownAccountId) {
       switchAccount(body.user);
+    } else if (!handleAccountProblem(body) && body.user) {
+      // Coming back to the page: other devices may have saved meals, or midnight has passed.
+      void loadRecords(viewedDay());
     }
-    handleAccountProblem(body);
   });
 
   useEffect(() => {
@@ -291,14 +315,11 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     return (): void => document.removeEventListener("visibilitychange", handleVisibility);
   }, [mode]);
 
-  const todayMeals: SavedMeal[] = useMemo(() => {
-    const today: string = new Date().toDateString();
-    return savedMeals.filter((meal: SavedMeal) => new Date(meal.created_at).toDateString() === today);
-  }, [savedMeals]);
+  const todayMeals: SavedMeal[] | undefined = records?.todayMeals;
 
   const todayTotals = useMemo(
     () =>
-      todayMeals.reduce(
+      todayMeals?.reduce(
         (sum, meal: SavedMeal) => ({
           kcal: sum.kcal + meal.nutrition.totals.kcal,
           protein: sum.protein + meal.nutrition.totals.protein,
@@ -346,7 +367,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
   function invalidateCalculation(): void {
     calculationGuardRef.current.invalidate();
     setNutrition(undefined);
-    setJustSaved(false);
+    setSavedDay(undefined);
     setIsLoading(false);
   }
 
@@ -365,20 +386,62 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     }
 
     setProfileName(normalizedName);
-    try {
-      setSavedMeals(readSavedMeals(window.localStorage, normalizedName));
-      setError(undefined);
-    } catch (storageError: unknown) {
-      setSavedMeals([]);
-      setError(localPersistenceErrorMessage(storageError));
+    setError(undefined);
+    openMealStore(createLocalMealStore(window.localStorage, normalizedName));
+  }
+
+  function openMealStore(store: MealStore): void {
+    mealStoreRef.current = store;
+    void loadRecords();
+  }
+
+  /** Also makes every answer that is still on its way irrelevant. */
+  function closeMealStore(): void {
+    mealStoreRef.current = undefined;
+    recordsGuardRef.current.invalidate();
+    setRecords(undefined);
+    setRecordsError(undefined);
+  }
+
+  function viewedDay(): string | undefined {
+    return records && records.day !== records.today ? records.day : undefined;
+  }
+
+  async function loadRecords(requestedDay?: string): Promise<void> {
+    const store: MealStore | undefined = mealStoreRef.current;
+    if (!store) {
+      return;
     }
+    const requestToken: RequestRevisionToken = recordsGuardRef.current.begin();
+    const today: string = localDay(new Date());
+    const day: string = requestedDay ?? today;
+    try {
+      const [todayMeals, dayMeals] = await Promise.all([
+        store.list(today),
+        day === today ? undefined : store.list(day),
+      ]);
+      if (recordsGuardRef.current.isCurrent(requestToken)) {
+        setRecords({ today, todayMeals, day, dayMeals: dayMeals ?? todayMeals });
+        setRecordsError(undefined);
+      }
+    } catch (storeError: unknown) {
+      if (recordsGuardRef.current.isCurrent(requestToken) && !handleStoreAccountError(storeError)) {
+        setRecordsError(mealStoreErrorMessage(storeError));
+      }
+    }
+  }
+
+  function handleStoreAccountError(storeError: unknown): boolean {
+    return storeError instanceof MealStoreError && handleAccountProblem(storeError.details);
   }
 
   function acceptAccount(user: AccountUser): void {
     // The unsaved meal survives an expired session only for the account that created it.
     if (draftOwnerIdRef.current !== user.id) {
       resetMeal();
+      closeMealStore();
     }
+    openMealStore(createAccountMealStore(user.id));
     draftOwnerIdRef.current = user.id;
     setProfileName(user.display_name);
     setError(undefined);
@@ -428,6 +491,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     }
     draftOwnerIdRef.current = undefined;
     setProfileName(null);
+    closeMealStore();
     resetMeal();
   }
 
@@ -444,15 +508,15 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     }
     setProfileName(null);
     setLoginName("");
-    setSavedMeals([]);
-    setPendingRemovalId(undefined);
-    setHistoryError(undefined);
+    closeMealStore();
     resetMeal();
   }
 
   function resetMeal(): void {
     analysisGuardRef.current.invalidate();
     calculationGuardRef.current.invalidate();
+    saveGuardRef.current.invalidate();
+    setIsSaving(false);
     speechRecognitionRef.current?.stop();
     setStage("input");
     setInputMode("text");
@@ -465,7 +529,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     setWarning(undefined);
     setError(undefined);
     setMealDraft(undefined);
-    setJustSaved(false);
+    setSavedDay(undefined);
     setIsLoading(false);
     setIsListening(false);
     setCatalogSearchOpen(false);
@@ -617,7 +681,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
       });
       setMealDraft(createMealDraft());
       setNutrition(undefined);
-      setJustSaved(false);
+      setSavedDay(undefined);
       setProvider(body.provider);
       setWarning(body.warning);
       setStage("confirm");
@@ -779,7 +843,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
 
     const requestToken: RequestRevisionToken = calculationGuardRef.current.begin();
     setNutrition(undefined);
-    setJustSaved(false);
+    setSavedDay(undefined);
     setIsLoading(true);
     setError(undefined);
     try {
@@ -802,6 +866,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
         throw new Error(body.error ?? "没有得到营养计算结果。 ");
       }
       setNutrition(body.nutrition);
+      setNutritionVersion(body.version);
       setStage("result");
     } catch (caughtError: unknown) {
       if (!calculationGuardRef.current.isCurrent(requestToken)) {
@@ -815,63 +880,97 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     }
   }
 
-  function saveCurrentMeal(): void {
-    if (mode !== "demo" || !nutrition || !mealDraft || justSaved || !profileName) {
+  async function saveCurrentMeal(): Promise<void> {
+    const store: MealStore | undefined = mealStoreRef.current;
+    if (!store || !analysis || !nutrition || !mealDraft || savedDay || isSaving) {
       return;
     }
-    const savedMeal: SavedMeal = {
-      id: mealDraft.id,
-      created_at: mealDraft.created_at,
-      input_text: mealText,
-      nutrition,
-    };
+    const requestToken: RequestRevisionToken = saveGuardRef.current.begin();
+    setIsSaving(true);
+    setError(undefined);
     try {
-      setSavedMeals(
-        saveMeal(
-          window.localStorage,
-          profileName,
-          savedMeal,
-          mealDraft.saved ? "update" : "create",
-        ),
-      );
-      setMealDraft({ ...mealDraft, saved: true });
-      setJustSaved(true);
-      setError(undefined);
-    } catch (storageError: unknown) {
-      setJustSaved(false);
-      setError(localPersistenceErrorMessage(storageError));
-      if (
-        mealDraft.saved &&
-        storageError instanceof LocalPersistenceError &&
-        storageError.code === "conflict"
-      ) {
-        // Removed in another tab: only a further explicit save may record it, as a new meal.
-        setMealDraft({ ...mealDraft, id: crypto.randomUUID(), saved: false });
-        setSavedMeals((meals: SavedMeal[]) =>
-          meals.filter((meal: SavedMeal) => meal.id !== mealDraft.id),
-        );
+      const { revision } = await store.save({
+        meal: {
+          id: mealDraft.id,
+          created_at: mealDraft.created_at,
+          input_text: mealText,
+          nutrition,
+        },
+        saved: mealDraft.saved,
+        revision: mealDraft.revision,
+        input_source: deriveSource(inputMode, Boolean(imageDataUrl)),
+        items: analysis.items.map((draft: ReviewDraftItem) => draft.input),
+        version: nutritionVersion,
+      });
+      if (!saveGuardRef.current.isCurrent(requestToken)) {
+        return;
+      }
+      setMealDraft({ ...mealDraft, saved: true, revision });
+      setSavedDay(localDay(new Date(mealDraft.created_at)));
+      void loadRecords(viewedDay());
+    } catch (storeError: unknown) {
+      if (saveGuardRef.current.isCurrent(requestToken) && !handleStoreAccountError(storeError)) {
+        handleSaveError(storeError, mealDraft);
+      }
+    } finally {
+      if (saveGuardRef.current.finish(requestToken)) {
+        setIsSaving(false);
       }
     }
   }
 
-  function removeSavedMeal(mealId: string): void {
-    if (!profileName) {
+  function handleSaveError(storeError: unknown, draft: MealDraft): void {
+    setError(mealStoreErrorMessage(storeError));
+    if (!(storeError instanceof MealStoreError)) {
+      return;
+    }
+    switch (storeError.kind) {
+      case "already-exists":
+        setMealDraft({ ...draft, saved: true, revision: storeError.details.revision });
+        break;
+      case "changed-elsewhere":
+        // Only a further explicit save may record it, as a new meal.
+        setMealDraft({ ...draft, id: crypto.randomUUID(), saved: false, revision: undefined });
+        void loadRecords(viewedDay());
+        break;
+      case "nutrition-changed":
+        setNutrition(undefined);
+        setStage("confirm");
+        break;
+    }
+  }
+
+  async function removeSavedMeal(mealId: string): Promise<void> {
+    const store: MealStore | undefined = mealStoreRef.current;
+    if (!store) {
       return;
     }
     try {
-      setSavedMeals(removeMeal(window.localStorage, profileName, mealId));
-      setPendingRemovalId(undefined);
-      setHistoryError(undefined);
-      if (mealDraft?.saved && mealDraft.id === mealId) {
+      await store.remove(mealId);
+      if (mealStoreRef.current !== store) {
+        return;
+      }
+      if (mealDraftIdRef.current === mealId) {
         resetMeal();
       }
-    } catch (storageError: unknown) {
-      setHistoryError(
-        storageError instanceof LocalPersistenceError && storageError.code === "write-failed"
-          ? "删除失败，这一餐仍然保留。请检查浏览器存储权限后重试。"
-          : localPersistenceErrorMessage(storageError),
-      );
+      await loadRecords(viewedDay());
+    } catch (storeError: unknown) {
+      if (mealStoreRef.current === store && !handleStoreAccountError(storeError)) {
+        setRecordsError(mealStoreErrorMessage(storeError));
+      }
     }
+  }
+
+  let todaySummary: string = recordsError ? "今天的记录没有读到" : "正在读取记录…";
+  if (todayMeals) {
+    todaySummary = todayMeals.length ? `已记 ${todayMeals.length} 餐` : "还没有记录，第一餐从一句话开始";
+  }
+
+  let saveButtonLabel: string = mealDraft?.saved ? "更新这一餐" : "保存到今天";
+  if (isSaving) {
+    saveButtonLabel = "正在保存…";
+  } else if (savedDay) {
+    saveButtonLabel = "已保存";
   }
 
   if (!hydrated) {
@@ -924,45 +1023,36 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
       <section className="today-strip" aria-labelledby="today-title">
         <div>
           <p className="step-kicker">今天 · {profileName}</p>
-          <h2 id="today-title">{Math.round(todayTotals.kcal)} <small>kcal</small></h2>
-          <p>{mode === "cloud" ? "账号保存还没有开放" : todayMeals.length ? `已记 ${todayMeals.length} 餐` : "还没有记录，第一餐从一句话开始"}</p>
+          <h2 id="today-title">{todayTotals ? Math.round(todayTotals.kcal) : "—"} <small>kcal</small></h2>
+          <p>{todaySummary}</p>
         </div>
         <dl className="macro-row">
-          <div><dt>蛋白质</dt><dd>{todayTotals.protein.toFixed(1)}g</dd></div>
-          <div><dt>脂肪</dt><dd>{todayTotals.fat.toFixed(1)}g</dd></div>
-          <div><dt>碳水</dt><dd>{todayTotals.carbs.toFixed(1)}g</dd></div>
+          <div><dt>蛋白质</dt><dd>{todayTotals ? `${todayTotals.protein.toFixed(1)}g` : "—"}</dd></div>
+          <div><dt>脂肪</dt><dd>{todayTotals ? `${todayTotals.fat.toFixed(1)}g` : "—"}</dd></div>
+          <div><dt>碳水</dt><dd>{todayTotals ? `${todayTotals.carbs.toFixed(1)}g` : "—"}</dd></div>
         </dl>
         <button className="icon-button sign-out" type="button" onClick={signOut} aria-label={mode === "cloud" ? "退出登录" : "退出本地演示"}>
           <LogOut size={19} />
         </button>
       </section>
 
-      {todayMeals.length > 0 ? (
-        <details className="today-meals">
-          <summary>查看今天的 {todayMeals.length} 餐</summary>
-          {historyError ? <InlineMessage tone="error" message={historyError} /> : null}
-          <ul>
-            {todayMeals.map((meal: SavedMeal) => (
-              <li key={meal.id}>
-                <div>
-                  <strong>{meal.nutrition.items.map((item) => item.matched_profile_name).join("、")}</strong>
-                  <span>
-                    {new Date(meal.created_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
-                    {" · 约 "}{meal.nutrition.totals.kcal} kcal
-                  </span>
-                </div>
-                {pendingRemovalId === meal.id ? (
-                  <div className="removal-confirm" role="group" aria-label="确认删除这一餐">
-                    <button className="text-button danger" type="button" onClick={() => removeSavedMeal(meal.id)}>确认删除</button>
-                    <button className="text-button" type="button" onClick={() => setPendingRemovalId(undefined)}>取消</button>
-                  </div>
-                ) : (
-                  <button className="text-button danger" type="button" onClick={() => setPendingRemovalId(meal.id)}>删除</button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
+      {recordsError ? (
+        <div>
+          <InlineMessage tone="error" message={recordsError} />
+          <button className="text-button" type="button" onClick={() => void loadRecords(viewedDay())}>重新读取记录</button>
+        </div>
+      ) : null}
+      {records ? (
+        <MealHistory
+          key={profileName}
+          today={records.today}
+          todayCount={records.todayMeals.length}
+          day={records.day}
+          meals={records.dayMeals}
+          disabled={isSaving}
+          onDayChange={(day: string) => void loadRecords(day)}
+          onRemove={removeSavedMeal}
+        />
       ) : null}
 
       <section className="workbench" aria-labelledby="workbench-title">
@@ -1262,7 +1352,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
                 <p className="step-kicker">Nutrition Engine</p>
                 <h2 id="workbench-title">这一餐，约 {nutrition.totals.kcal} kcal</h2>
               </div>
-              <button className="text-button" type="button" onClick={() => setStage("confirm")}>返回确认</button>
+              <button className="text-button" type="button" onClick={() => setStage("confirm")} disabled={isSaving}>返回确认</button>
             </div>
             <div className="range-block">
               <span>合理范围</span>
@@ -1293,16 +1383,12 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
               </ul>
             </details>
             {error ? <InlineMessage tone="error" message={error} /> : null}
-            {justSaved ? <InlineMessage tone="success" message="已经保存到今天的汇总。" /> : null}
+            {savedDay ? <InlineMessage tone="success" message={savedDay === records?.today ? "已经保存到今天的汇总。" : `已经保存到 ${savedDay} 的记录。`} /> : null}
             <div className="result-actions">
-              {mode === "demo" ? (
-                <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={justSaved}>
-                  <Save size={19} />{justSaved ? "已保存" : mealDraft?.saved ? "更新这一餐" : "保存到今天"}
-                </button>
-              ) : (
-                <InlineMessage tone="warning" message="账号保存还没有开放，这一餐目前不会保存。" />
-              )}
-              <button className="secondary-button" type="button" onClick={resetMeal}>
+              <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={savedDay !== undefined || isSaving}>
+                <Save size={19} />{saveButtonLabel}
+              </button>
+              <button className="secondary-button" type="button" onClick={resetMeal} disabled={isSaving}>
                 <Plus size={19} />记下一餐
               </button>
             </div>

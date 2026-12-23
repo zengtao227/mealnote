@@ -3,6 +3,9 @@ import { useState, type ChangeEvent, type ReactNode } from "react";
 import { shiftDay } from "@/lib/storage/local-day";
 import type { SavedMeal } from "@/lib/storage/local-meal-storage";
 
+// Typing a year passes through valid dates such as 0002-12-23; no record is older than this.
+const EARLIEST_DAY: string = "2020-01-01";
+
 interface MealHistoryProps {
   today: string;
   todayCount: number;
@@ -22,9 +25,23 @@ export function MealHistory({
   onDayChange,
   onRemove,
 }: MealHistoryProps): ReactNode {
+  // What is being typed. `day` follows only after the records have loaded, and would undo it.
+  const [typedDay, setTypedDay] = useState<string | undefined>();
   const [pendingRemovalId, setPendingRemovalId] = useState<string | undefined>();
   const [isRemoving, setIsRemoving] = useState<boolean>(false);
   const isBusy: boolean = disabled || isRemoving;
+
+  function typeDay(value: string): void {
+    setTypedDay(value);
+    if (value >= EARLIEST_DAY && value <= today) {
+      onDayChange(value);
+    }
+  }
+
+  function moveDay(offset: number): void {
+    setTypedDay(undefined);
+    onDayChange(shiftDay(day, offset));
+  }
 
   async function confirmRemoval(mealId: string): Promise<void> {
     setIsRemoving(true);
@@ -36,21 +53,19 @@ export function MealHistory({
     <details className="today-meals">
       <summary>{todayCount > 0 ? `查看今天的 ${todayCount} 餐` : "查看饮食记录"}</summary>
       <div className="day-picker" role="group" aria-label="选择日期">
-        <button className="icon-button" type="button" onClick={() => onDayChange(shiftDay(day, -1))} aria-label="前一天">
+        <button className="icon-button" type="button" onClick={() => moveDay(-1)} aria-label="前一天">
           <ChevronLeft size={18} />
         </button>
         <input
           type="date"
           aria-label="查看哪一天"
-          value={day}
+          value={typedDay ?? day}
+          min={EARLIEST_DAY}
           max={today}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => {
-            if (event.target.value) {
-              onDayChange(event.target.value);
-            }
-          }}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => typeDay(event.target.value)}
+          onBlur={() => setTypedDay(undefined)}
         />
-        <button className="icon-button" type="button" onClick={() => onDayChange(shiftDay(day, 1))} disabled={day >= today} aria-label="后一天">
+        <button className="icon-button" type="button" onClick={() => moveDay(1)} disabled={day >= today} aria-label="后一天">
           <ChevronRight size={18} />
         </button>
       </div>

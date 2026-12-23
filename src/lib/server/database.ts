@@ -26,6 +26,23 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX meals_owner_eaten_at ON meals (owner_id, eaten_at);
   `,
+  `
+  CREATE TABLE login_codes (
+    code_hash TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id),
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  ) STRICT;
+
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT
+  ) STRICT;
+  `,
 ];
 
 export function transaction<T>(database: DatabaseSync, run: () => T): T {
@@ -48,13 +65,14 @@ function schemaVersion(database: DatabaseSync): number {
 }
 
 function migrate(database: DatabaseSync, migrations: readonly string[]): void {
-  if (schemaVersion(database) > migrations.length) {
-    throw new Error("数据库结构比当前程序新，已停止启动。请部署新版程序。");
-  }
   migrations.forEach((migration: string, index: number) => {
     transaction(database, () => {
-      // Read inside the write lock: a second process may have just applied this step.
-      if (schemaVersion(database) > index) {
+      // Read inside the write lock: another process, possibly newer, may have just upgraded.
+      const version: number = schemaVersion(database);
+      if (version > migrations.length) {
+        throw new Error("数据库结构比当前程序新，已停止启动。请部署新版程序。");
+      }
+      if (version > index) {
         return;
       }
       database.exec(migration);

@@ -1,7 +1,12 @@
 import { ShieldCheck, Utensils } from "lucide-react";
+import { connection } from "next/server";
 import { MealWorkbench } from "@/components/meal-workbench";
+import { serverConfig } from "@/lib/server/runtime";
 
-export default function HomePage() {
+export default async function HomePage() {
+  // The mode belongs to the running server, not to the machine that built the page.
+  await connection();
+  const { mode } = serverConfig();
   return (
     <main className="app-shell">
       <header className="brand-bar">
@@ -16,7 +21,7 @@ export default function HomePage() {
         </a>
         <span className="privacy-note">
           <ShieldCheck size={17} aria-hidden="true" />
-          本地演示
+          {mode === "demo" ? "本地演示" : "受邀测试"}
         </span>
       </header>
 
@@ -28,7 +33,7 @@ export default function HomePage() {
         </p>
       </section>
 
-      <MealWorkbench />
+      <MealWorkbench mode={mode} />
 
       <footer className="site-footer">
         <p>V1 骨架 · AI 负责理解，Nutrition Engine 负责计算</p>

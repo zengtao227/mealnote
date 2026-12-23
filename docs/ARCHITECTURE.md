@@ -242,7 +242,7 @@ AI 返回值必须验证为版本化 schema。下面是概念 JSON；实现时�
 生产目标使用以下环境变量。`demo` 模式不需要配置；`cloud` 模式缺配置时启动失败，不退回本地实现：
 
 ```text
-MEALNOTE_MODE                   # demo（默认）或 cloud；S4-C 实现
+MEALNOTE_MODE                   # demo（默认）或 cloud
 MEALNOTE_DB_PATH                # cloud 必填，SQLite 文件路径
 MEALNOTE_ORIGIN                 # cloud 必填，本站地址，用于写请求来源检查
 OPENAI_API_KEY                  # 仅服务端

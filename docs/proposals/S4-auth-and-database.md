@@ -1,14 +1,14 @@
-# S4 规划：真实账号与云端数据库
+# S4 规划：真实账号与服务端数据库
 
-**状态：** 待 Codex 独立审查；审查意见处理完之前不写功能代码
-**日期：** 2026-12-23
+**状态：** 已按独立审查意见修订；S4-A 可以开工。第 3.3 节的登录方式须在 S4-C 前由 owner 确认
+**日期：** 2026-12-23（同日修订：数据库由 Supabase 改为自有 VPS 上的 SQLite，owner 决定）
 **代码基线：** `fab46ed`（依赖升级 PR #30 合并后）
 **验收标准：** [`.agent/evals/s4-auth-and-database.md`](../../.agent/evals/s4-auth-and-database.md)
-**审查说明：** [`docs/reviews/S4-plan-codex-review.md`](../reviews/S4-plan-codex-review.md)
+**审查说明与逐项处理结果：** [`docs/reviews/S4-plan-codex-review.md`](../reviews/S4-plan-codex-review.md)
 
 ## 1. 目标
 
-用户用邮箱登录，记一餐，换一台设备还能看到，也能删掉；任何人都看不到、改不了、删不掉别人的记录。
+用户登录后记一餐，换一台设备还能看到，也能删掉；任何人都看不到、改不了、删不掉别人的记录。
 
 ### 门禁变化
 
@@ -18,118 +18,122 @@
 
 ### 这一阶段解决不了什么
 
-食物库仍只有 8 种，90 餐模拟语料中 38 餐（42%）识别不出来。账号和云端做完，产品仍然只能记少数几种菜。S4 之后**紧接着**应做食物库扩充（见第 8 节），否则用户登录后很快会撞墙。
+食物库仍只有 8 种，90 餐模拟语料中 38 餐（42%）识别不出来。账号和服务端做完，产品仍然只能记少数几种菜。S4 之后**紧接着**应做食物库扩充（见第 8 节），否则用户登录后很快会撞墙。
 
 ## 2. 已核实的现状
 
 | 事实 | 依据 |
 | --- | --- |
-| 应用层没有任何 Supabase 代码，只有两个迁移文件 | `supabase/migrations/`；`src/` 无引用 |
-| 0001/0002 没有任何表级 `GRANT` | 迁移全文 |
-| 数据库测试自己给 `authenticated` 授了全表读写，因此缺授权测不出来 | `tests/db/owner_integrity.sql`、`tests/db/concurrency_seed.sql` 开头 |
-| CI 没有运行 `scripts/test-db-owner-integrity.sh` | `.github/workflows/ci.yml` |
+| 应用层没有任何数据库代码，只有两个 PostgreSQL 迁移文件和它们的测试 | `supabase/migrations/`、`tests/db/`；`src/` 无引用 |
 | 计算结果里没有 engine 版本和食物库版本 | `src/lib/nutrition/engine.ts` |
 | 保存后“返回确认 → 重算 → 再保存”会记两餐（116 → 232 kcal），且没有删除入口 | 2026-12-23 在 `699813a` 生产构建上用浏览器复现 |
-
-外部平台事实（2026-12-23 查官方文档）：
-
-1. 新 Supabase 项目的 `public` 新表默认**不再**自动开放给 Data API，必须显式 `GRANT`，否则报 `42501`。[changelog](https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically)、[Securing your API](https://supabase.com/docs/guides/api/securing-your-api)
-2. 函数默认对所有角色可执行，要单独收回。（同上）
-3. `anon` / `service_role` 旧 key 将于 2027 年初弃用，新项目用 publishable / secret key。[API keys](https://supabase.com/docs/guides/api/api-keys)
-4. Next.js 16 用 `proxy.ts` 刷新会话，文件须与 `app` 同级（本项目是 `src/proxy.ts`）；服务端必须用 `getClaims()`，不能信 `getSession()`；刷新时要带上防缓存响应头。[Next.js SSR](https://supabase.com/docs/guides/auth/server-side/creating-a-client)
-5. 自带邮件服务每小时 2 封，且只发给项目团队成员；正式使用要配自定义 SMTP。[SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
-6. 服务端代用户调用 Auth 时，按 IP 的限流会算到服务器头上；转发真实 IP 需要 secret key。[IP forwarding](https://supabase.com/docs/guides/auth/rate-limits/ip-forwarding)
-7. 免费项目低活跃 7 天会被暂停；免费额度两个项目；官方备份说明只列出 Pro 及以上套餐的每日备份。[Pausing](https://supabase.com/docs/guides/platform/free-project-pausing)、[Billing](https://supabase.com/docs/guides/platform/billing-on-supabase)、[Backups](https://supabase.com/docs/guides/platform/backups)
-8. Vercel Functions 默认请求体上限 4.5 MB。5 MB 照片转 base64 约 6.7 MB，会被拒绝。[Limits](https://vercel.com/docs/functions/limitations)
+| 目标 VPS 是 ARM64，同时装有 Node 22 和 Node 24，内存和磁盘充足；同机已有“Node + SQLite + 一次性登录码”的服务在运行 | 2026-12-23 只读查看 |
+| 没有现成的发信服务 | 基础设施登记中查不到 |
 
 ## 3. 设计
 
 ### 3.1 总体
 
 ```text
-浏览器 ──同源 HTTPS + 会话 cookie──► Next.js 服务端 ──publishable key + 用户会话──► Supabase Auth / PostgreSQL（RLS）
+浏览器 ──同源 HTTPS + 会话 cookie──► 反向代理 ──► Next.js 服务端 ──► 同机 SQLite 文件
 ```
 
-- 浏览器不直接连 Supabase，业务规则只有一份，在服务端。
-- 应用**不持有 secret key**。所有读写都以登录用户身份进行，由 RLS 兜底。
-- 新依赖只有 `@supabase/supabase-js` 和 `@supabase/ssr`。
+- SQLite 是一个本地文件，不是网络服务。因此 **Next.js 应用必须和数据库在同一台机器上运行**：Vercel 和 Supabase（数据库、Auth）都退出方案。
+- 用 Node 自带的 `node:sqlite`，不加数据库依赖。它在 Node 22 和 24 上的稳定程度不同，S4-B 开工时先查官方文档再定运行版本（CI 与语料基线目前锁定 Node 22）。
+- 单进程运行，不做多实例。
 
 ### 3.2 两种运行模式
 
 用一个显式变量 `MEALNOTE_MODE`：
 
-- `demo`（默认）：维持现在的本地昵称 + `localStorage`，不需要任何凭据。
-- `cloud`：必须同时有 `SUPABASE_URL` 和 `SUPABASE_PUBLISHABLE_KEY`；缺任何一个就启动失败，**不得**静默退回 demo。
+- `demo`（默认）：维持现在的本地昵称 + `localStorage`，不需要任何配置。
+- `cloud`：必须同时有 `MEALNOTE_DB_PATH` 和 `MEALNOTE_ORIGIN`（本站地址）。
 
-这两个变量只给服务端用，不加 `NEXT_PUBLIC_`。`.env.example` 删掉旧的 anon / service_role 条目。
+以下情况一律启动失败，**不得**静默退回 demo：值不是这两个之一；`cloud` 缺任何一项配置；设了数据库路径或本站地址、但模式不是 `cloud`（防止部署时漏写模式）。
 
-### 3.3 登录
+`cloud` 模式读取失败时显示错误，不读、不写浏览器本地记录。S4-C 接入登录后、S4-D 完成前，`cloud` 模式不提供保存，不得借用昵称对应的本地存储。
 
-- 邮箱 6 位验证码。不用魔法链接，因为链接可能在 PWA 之外的浏览器里打开，登录状态回不到 PWA。
-- 首期**仅限邀请**：Supabase 关闭公开注册，代码里 `shouldCreateUser: false`，账号由 owner 在后台添加。
-- 发码接口对“已邀请 / 未邀请”的邮箱返回同一句话，不泄露谁有账号。
-- 服务端统一用 `requireUser()`：内部调用 `getClaims()`，取 `sub` 作为用户 ID。请求体里的 `user_id` / `owner_id` 一律由严格 schema 拒绝。
-- 云端模式下，`/api/analyze` 和 `/api/nutrition/calculate` 也要登录。
-- 会话失效时返回 401，界面回到登录，但当前这一餐的草稿不丢。
-- 登出或封禁后，已签发的 access token 在到期前（默认 1 小时）仍可能有效。首期接受。
+### 3.3 登录（S4-C 前需 owner 确认）
 
-### 3.4 写请求防跨站
+**推荐：一次性登录码，由管理员生成。** 理由：没有发信服务，邮箱验证码要先配发信域名；首期只有受邀的少数人；同机已有服务用这个做法，可以照搬。
 
-Route Handler 没有自带的 CSRF 防护。所有写接口共用一个检查：`Origin` 必须与本站一致，缺失或不一致返回 403；cookie 用 `SameSite=Lax` + `Secure`。因为浏览器端不使用 Supabase client，会话 cookie 设为 `HttpOnly`（实现时用真实响应头验证）。
+- 管理员在服务器上用命令建账号、生成登录码；码 8 位、10 分钟有效、只能用一次。
+- 用户输入登录码换取会话。会话是 32 字节随机数，放在 `HttpOnly` + `Secure` + `SameSite=Lax` 的 cookie 里；数据库只存它的 SHA-256。登录码同样只存哈希。
+- 会话固定 90 天到期。登出只退出当前设备；管理员可以吊销任意会话，**立即生效**。
+- 登录码错误、过期、用过、账号不存在，一律返回同一句话和同一个状态码。
+- 连续失败过多时暂停验码（全站计数，单进程内存即可）。代价是有人故意乱试会让别人也暂时登不进来；邀请阶段接受。
+- 服务端统一用 `requireUser()`。请求体里的 `user_id` / `owner_id` 一律由严格 schema 拒绝。
+- `cloud` 模式下，`/api/analyze` 和 `/api/nutrition/calculate` 也要登录。
 
-### 3.5 数据库迁移 `0003`
+备选：邮箱验证码，需要先有发信域名和发信服务。以后公开注册时再加，不影响数据表。
+
+### 3.4 写请求防跨站与缓存
+
+- 所有写接口（含登录、登出）共用一个检查：`Origin` 的协议、域名、端口必须与 `MEALNOTE_ORIGIN` 完全一致；缺失、`null`、不一致都返回 403。**不从 `Host` 或 `X-Forwarded-*` 推算本站地址**，那些值客户端可以伪造。GET 不检查。
+- 登录、登出和所有用户数据响应带 `Cache-Control: private, no-store`；用户数据不进静态缓存。
+- 当前用户只从本次请求的 cookie 得出，不存进模块级变量。
+
+### 3.5 数据库
 
 ```sql
--- 权限：先清空，再给最小集合；anon 什么都没有
-revoke all on public.foods, public.recipes, public.user_portion_profiles,
-  public.meals, public.meal_items, public.ai_analysis_runs
-  from anon, authenticated;
-grant select, insert, delete on public.meals to authenticated;
-grant select, insert on public.meal_items to authenticated;
-
--- 一次写入一整餐；以调用者身份运行，受 RLS 约束
-create function public.save_meal(
-  p_id uuid, p_eaten_at timestamptz, p_input_source public.input_source,
-  p_raw_input text, p_totals jsonb, p_items jsonb
-) returns uuid language plpgsql security invoker set search_path = '' as $$ ... $$;
-revoke all on function public.save_meal(...) from public, anon;
-grant execute on function public.save_meal(...) to authenticated;
+users(id, display_name, created_at)
+login_codes(code_hash, user_id, expires_at, used_at)
+sessions(id, user_id, token_hash, created_at, expires_at, revoked_at)
+meals(owner_id, id, eaten_at, input_source, raw_input, nutrition_snapshot, revision, created_at, updated_at,
+      primary key (owner_id, id))
 ```
 
-- **不给 `UPDATE`**：历史快照不能被原地改写，由数据库保证，不靠约定。
-- 明细随餐食级联删除，所以 `meal_items` 不需要 `DELETE` 权限。
-- 本期不用的四张表不授权；用到时再在各自的迁移里开放。
-- 0001/0002 不改，只新增。
+- **一餐一行**：明细随营养快照存成 JSON，不单独建明细表。整餐天然一起成功或一起失败，也不会出现“有餐无明细”的半条记录。写入前用运行时 schema 校验快照，明细为空直接拒绝。
+- **主键是 `(owner_id, id)`**：两个用户即使用了同一个餐食 ID 也互不影响，不会覆盖，也不会从报错里看出别人有没有这条记录。
+- **没有行级权限（RLS，数据库按用户过滤记录）**：SQLite 不提供。隔离靠三点：归属只取自会话；`meals` 的全部 SQL 集中在一个模块，每个函数都必须传 `ownerId`，每条语句都带 `owner_id = ?`；双用户互读、互改、互删测试。相比 PostgreSQL 少了一层数据库兜底，这是换库的代价。
+- 打开 `foreign_keys`、WAL 和 `busy_timeout`；每个连接都要设。
+- 表结构变更用 `PRAGMA user_version` 顺序执行，每一步在事务里，失败即启动失败。
+- 数据库文件和目录只有服务账号可读写。
 
 ### 3.6 保存：同一餐只记一次
 
-- 每次**新的识别**生成一个餐食 UUID 和进餐时间；“返回确认”修改时沿用。
-- `save_meal` 在同一事务里：删除本人同 ID 的旧记录 → 插入餐食 → 插入明细。因此重试不会重复；改完再保存就是替换，按钮文案显示“更新这一餐”。
-- 重新识别会得到新 ID。宁可多一条可删的记录，也不让用户误把下一餐覆盖到上一餐。
-- ID 若属于别人：RLS 让删除影响 0 行，插入触发主键冲突，返回通用 409，不透露原因。
-- 两个完全同时的相同请求，后到者可能得到 409；界面提示刷新查看。不为此加锁。
+餐食 ID 和进餐时间的生命周期：
+
+| 用户动作 | ID 和进餐时间 |
+| --- | --- |
+| 新识别成功，或完全识别失败后进入手动添加 | 新建 |
+| 返回确认、修改、重算、保存失败后重试、同一账号重新登录后重试 | 沿用 |
+| 记下一餐、删除正在编辑的这一餐、换账号 | 清空 |
+
+重新识别会得到新 ID，即使原话相同。宁可多一条可删的记录，也不按原话或热量猜测是否重复。
+
+保存分成**首次保存**和**更新**，不做“先删后插”：
+
+- **首次保存**：只插入。同 ID 已存在时，内容相同就当作成功并返回已有记录（响应丢失后的重试）；内容不同返回 409，由用户决定是否改为更新。
+- **更新**：必须带上次拿到的 `revision`，执行 `update … where owner_id = ? and id = ? and revision = ?`，成功后加 1。影响 0 行就返回 409，**不再插入**。因此旧请求盖不掉新内容，已删除的餐也不会被更新操作写回来。
+- **已接受：** 首次保存成功但响应丢失，另一台设备随即删掉这一餐，原设备再点保存，会重新记下这一餐。用户当时看到的是“没保存成功”，再次点保存就是想保存。
 
 ### 3.7 营养值只信服务端
 
 - `POST /api/meals` 只收确认后的食物、克数、用油等，不收任何 kcal 或营养值；服务端用现有 `calculateNutrition()` 重算后保存。
-- 新增 `NUTRITION_ENGINE_VERSION`（手工递增）和食物库摘要，随每条明细写进 `nutrition_snapshot`。
-- 食物库仍留在代码里，`food_id` / `recipe_id` 留空，来源写进快照。不在数据库里再存一份，避免两个真相。
-- **已接受风险：** 用户能拿自己的会话绕过接口，直接向数据库写入自己的假数据。只影响本人；消除它需要在应用里放 secret key，代价更大。
+- 新增 `NUTRITION_ENGINE_VERSION`（手工递增）和食物库摘要（复用 `meal-corpus.ts` 已有的 `catalog_digest` 口径）。它们**只加在服务端快照外层**，不进 `NutritionResult`，否则现有本地记录的严格校验会拒绝。
+- 计算接口返回这两个版本，保存时带回。与服务端当前版本不一致就返回 409，提示重新计算，避免保存的数和用户看到的数不同。
+- 历史直接显示快照，不重算。
+- 食物库仍留在代码里，不在数据库里再存一份。
+- 浏览器碰不到数据库文件，原方案“用户可绕过接口伪造自己的数据”这条风险不再存在。
 
-### 3.8 接口与存储边界
+### 3.8 接口、存储边界与换账号
 
 | 接口 | 作用 |
 | --- | --- |
-| `POST /api/auth/otp`、`/verify`、`/logout` | 发码、验码、登出 |
-| `POST /api/meals` | 重算并保存（或替换）一餐 |
+| `POST /api/auth/login`、`/logout`，`GET /api/auth/session` | 登录码换会话、登出、当前账号 |
+| `POST /api/meals` | 重算并首次保存一餐 |
+| `PUT /api/meals/[id]` | 重算并按 `revision` 更新一餐 |
 | `GET /api/meals?from&to` | 读一段时间内自己的餐食 |
-| `DELETE /api/meals/[id]` | 删一餐；不存在或不是自己的都返回 404 |
+| `DELETE /api/meals/[id]` | 删一餐；按实际删除行数判断，不存在或不是自己的都返回 404 |
 
-- 页面只依赖一个 `MealStore`（`list / save / remove`），两个实现：本地、云端。
+- 页面只依赖 `list / save / remove` 三个存储操作。S4-A 先在本地存储上建好，S4-D 只补服务端实现。
 - “今天”由浏览器按用户时区算出起止时刻传给服务端，服务端不用自己的日期。
 - 历史界面：按天查看、展开明细、删除（页面内二次确认）。
+- **草稿绑定账号**：会话失效时草稿留在内存里，并记着是谁的。同一账号重新登录才恢复；换账号或主动登出，就清空草稿、历史、汇总，并用现有 `RequestRevisionGuard` 作废在途请求。
+- **两个标签页换账号**：餐食接口的每个请求都带上页面当前显示的账号 ID（单独的请求头）。它与会话不一致时返回 409，页面清空后重新载入。这个值**只用来拒绝**，归属始终取自会话。
 - 本地旧记录**不自动导入**：昵称不是身份，自动导入可能把同一台设备上别人的记录归到当前账号。
-- 云端模式下只识别文字，不上传照片。照片压缩和上传放到 S5。
+- `cloud` 模式只识别文字，**由服务端拒绝照片**，不只是隐藏按钮。照片放到 S5。
 
 ## 4. 分片
 
@@ -137,46 +141,54 @@ grant execute on function public.save_meal(...) to authenticated;
 
 ### S4-A 先修 4 个已知问题
 
-错误数据进了云端历史就很难清，所以排第一。
+错误数据进了服务端历史就很难清，所以排第一。只动本地演示，与数据库选型无关。
 
-1. **漏记提醒**：按标点切分后，没有命中任何食物的片段列为“没识别到：一个馒头”；确认页始终显示原话供对照。没有标点的连写（“米饭配馒头”）仍可能漏，靠原话对照兜底。
-2. **完全识别不到**：返回 422 和明确错误码，界面进入空的确认页，可从食物库手动添加。**不放宽可信度规则**，库里没有的食物仍不能保存。
-3. **重复保存**：本地模式也按餐食 ID 替换；历史列表和删除在本地模式同样可用。
-4. **克数输入**：编辑时允许清空，失焦或计算时才校验 1–5000。
+1. **漏记提醒**：按标点切分，没有命中任何食物的片段列在“以下原话未匹配到食物，请核对”下面；确认页始终显示完整原话。
+   - 它只是辅助提示：“米饭配馒头”这种连写会漏报，所以没有提醒时也**不说**“全部识别成功”。
+   - 数字里的小数点不切；整段只有餐次词、份量、用油或连接词时不提示（“午餐”“少油”不算漏记）。
+   - 只复用识别器已有的命中位置，不参与判断食物是什么。真实 AI 识别没有命中位置，只显示原话。
+2. **完全识别不到**：返回 422 和明确错误码，界面进入空的确认页，可从食物库手动添加。识别结果和计算接口仍要求至少一项。**不放宽可信度规则**，库里没有的食物仍不能保存。
+3. **重复保存**：本地模式按 3.6 的规则保存；今天的餐食列表和删除在本地模式同样可用。写入失败时，旧记录、汇总和当前这一餐都不变。
+4. **克数输入**：编辑时允许清空。界面规则是 1–5000、可以有小数；清空或超出范围时，之前的计算结果立即作废，也不能确认或计算。接口的下限（大于 0）不改。
 
-同时删掉 handoff 里登记的 3 个无调用边界函数。`heuristic-provider.ts` 有改动，须重建语料基线：只允许 engine digest 变化，各项指标不变。
+同时删掉 handoff 里登记的 3 个无调用边界函数。`heuristic-provider.ts` 有改动，须重建语料基线：只允许 engine digest 变化，各项指标不变。基线里的“界面可恢复率”保留历史口径（识别失败算不可恢复），不代表新界面；手动恢复能力另行验收。
 
-### S4-B 数据库权限与 CI
+### S4-B 数据库
 
-迁移 0003；CI 增加带 PostgreSQL 服务的 job，大版本与实际 Supabase 项目一致，运行现有 owner-integrity 测试和新测试。新测试在**独立数据库**里跑，自己不授权；`auth_stub.sql` 补 `anon` 角色和“默认全开放”的旧式权限，用最坏情况证明 0003 确实收紧。
+连接与表结构、`meals` 模块、登录码与会话模块、管理命令，以及对应测试，在 CI 的现有 job 里跑，不需要数据库服务。
+
+等价测试通过后，**同一个 PR 删除** `supabase/`、`tests/db/`、`scripts/test-db-owner-integrity.sh`：它们只服务于已放弃的 PostgreSQL 方案。历史见 git。
+
+开工前先核实：`node:sqlite` 在 Node 22 / 24 的官方稳定性说明；目标机的 `sqlite3` 命令行版本较旧，不支持 `STRICT` 表（需 3.37 以上），建表语句和备份方式要与之兼容。
 
 ### S4-C 登录
 
-`src/proxy.ts`、`requireUser()`、Origin 检查、登录界面、两种运行模式。
+`requireUser()`、Origin 检查、登录界面、两种运行模式。
 
 ### S4-D 保存、历史、删除
 
-`MealStore` 两个实现、餐食接口、版本字段。
+服务端存储实现、餐食接口、版本字段、换账号处理。
 
 ### S4-E 部署与双账号验收
 
-部署后用两个真实测试账号互读、互改、互删，全部必须失败；手机宽度走完整流程；第二台设备能看到记录。
+- 用 Next.js standalone 产物部署，systemd 运行，反向代理提供 HTTPS。产物按 linux-arm64 构建（`sharp` 是原生包），在 CI 构建，**不在生产机上构建**。
+- 每晚备份到另一台机器，保留 90 天；备份时服务不停，必须用能得到一致快照的方式，不直接复制数据库文件。
+- **上线前做一次恢复演练**：从备份恢复到空文件，核对用户数、餐食数和归属。没有演练过的备份不算备份。
+- 用两个真实测试账号互读、互改、互删，全部必须失败；手机宽度走完整流程；第二台设备能看到记录。
 
 ## 5. 回滚
 
-- S4-A、C、D：回退对应 PR；把部署设回上一版本。demo 模式始终可用。
-- S4-B：上线前没有真实数据，可重建项目。上线后不回退 0003，用新迁移向前修。
-- 上线后每次迁移前，先用 `supabase db dump` 留一份备份（免费套餐不能指望自动备份）。
+- S4-A、C、D：回退对应 PR；部署切回上一版产物。demo 模式始终可用。
+- 数据库：上线前没有真实数据，可删库重建。上线后不回退表结构，向前修；每次改表结构前先手动做一次备份并确认能恢复。
 
 ## 6. 不做
 
-菜谱、个人餐具、常吃食物、照片/音频存储、`ai_analysis_runs`、真实 OpenAI、“待补全草稿”、离线同步、第三方登录、本地记录导入。
+菜谱、个人餐具、常吃食物、照片/音频存储、AI 运行记录、真实 OpenAI、“待补全草稿”、离线同步、第三方登录、本地记录导入、多实例、数据库锁或队列、自动去重。
 
 ## 7. 开放公开注册之前必须补的门
 
-- 自助删除账号、导出数据；隐私说明。
-- 接口按用户限流；登录限流改为按真实 IP（需要 secret key，只用于 Auth 调用）。
-- 自定义 SMTP；备份方案；评估是否离开免费套餐。
+- 自助注册方式（邮箱验证码需要发信服务）；自助删除账号、导出数据；隐私说明。
+- 接口按用户限流；登录按真实 IP 限流，IP 只能取自受信任的反向代理。
 
 ## 8. S4 之后的顺序建议
 
@@ -188,10 +200,9 @@ grant execute on function public.save_meal(...) to authenticated;
 
 | 项 | 推荐 | 什么时候要 |
 | --- | --- | --- |
-| 登录方式 | 邮箱验证码 | S4-C 前 |
-| 开放范围 | 仅限邀请 | S4-C 前 |
-| Supabase 项目 | 新建一个免费项目，地区选法兰克福 `eu-central-1`，与 Vercel `fra1` 同城 | S4-C 联调前 |
-| 部署平台 | Vercel，函数区域 `fra1`；商用前再核对套餐条款 | S4-E 前 |
-| 发信服务 | 只有 owner 自测时可用自带邮件；邀请他人前配自定义 SMTP 和发信域名 | 邀请第一个外部用户前 |
+| 数据库 | **已定**：自有 VPS + SQLite（owner，2026-12-23） | — |
+| 登录方式 | 管理员生成一次性登录码，仅限邀请 | S4-C 前 |
+| 访问域名 | 自有域名下的一个子域名 | S4-E 前 |
+| 独立审查 | 新的数据库和登录部分没有被审过，S4-B 写完后、S4-C 合并前再审一次，只审这两块 | S4-C 合并前 |
 
-S4-A 和 S4-B 不依赖以上任何一项。
+S4-A 和 S4-B 不依赖以上未定项。

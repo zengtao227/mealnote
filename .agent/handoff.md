@@ -4,14 +4,14 @@
 - 2026-09-16：用瘦身判据对**真实代码**做了第一次审查（此前只用 `scratch_probe.ts` 探针验证机制）。
 
 ## Current State
-- 2026-12-23：owner 豁免 S3.5-E 五人试用并解除运行代码冻结，直接做 S4。规划 `docs/proposals/S4-auth-and-database.md`、验收标准 `.agent/evals/s4-auth-and-database.md`、审查说明 `docs/reviews/S4-plan-codex-review.md` 已写好，**停在：等 owner 转交 Codex 审查；功能代码未动**。
+- 2026-12-23：owner 豁免 S3.5-E 五人试用并解除运行代码冻结，直接做 S4。规划 `docs/proposals/S4-auth-and-database.md`、验收标准 `.agent/evals/s4-auth-and-database.md`、Codex 审查完成（修改后开工），逐项处理见 `docs/reviews/S4-plan-codex-review.md`；owner 同日把数据库改为自有 VPS + SQLite。**规划已修订，正在做 S4-A**。
 - 2026-12-23：在 `699813a` 生产构建上用浏览器复现 4 个问题（漏记不提醒、识别不到返回 500、重复保存、克数清空变 1），均列入 S4-A。
 - 2026-12-23：PR #30 升级依赖，`npm audit` 清零，owner 同意在冻结期内做；业务代码未改。更新锁文件用 `npx npm@11`：npm 10.9.3 解析 vitest 4.1.12 会报 `edgesOut` 内部错误，`npm ci` 不受影响。
 - 2026-12-23：owner 决定删除 lean-review 试点（脚本、测试、hook 配置、验收文档），与另一试点仓同步删除；历史见 git。
 - 源码 60 个跟踪文件，src 合计 8696 行。
 
 ## Next Steps
-0. **S4**：收到审查意见 → 逐条核实、修订规划 → 从 S4-A 开始。下面第 3、4 条已并入 S4-A；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
+0. **S4**：S4-A → S4-B。S4-C 前要 owner 确认登录方式（推荐：管理员发一次性登录码），S4-C 合并前对数据库和登录再审一次。下面第 3、4 条已并入 S4-A；第 5 条（待补全草稿）不在 S4 内，排在食物库扩充之后。
 1. **本轮没找到可删的死路径**——这是合法结论，不是没查。粗筛出的 4 个「零引用」候选逐个核过：
    - `src/app/api/analyze/route.ts`、`src/app/api/nutrition/calculate/route.ts`、`src/app/manifest.ts` = **Next.js 文件路由/约定文件，属判据4 的「动态入口」**，没有 import 不等于没人调用。
    - `src/lib/evaluation/meal-corpus.ts`（821 行）= 被 `npm run measure:catalog-baseline` 和 `docs/proposals/S3.5-food-resolution-usability.md` + `fixtures/meal-corpus/README.md` 契约引用 → **保留**。

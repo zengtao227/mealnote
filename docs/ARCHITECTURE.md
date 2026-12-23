@@ -34,8 +34,8 @@ AI 可以猜“这可能是番茄炒蛋，约三分之一盘，油量中等”�
         │ HTTPS + authenticated session
         ▼
 Next.js 单体（页面、Server Actions/API、领域服务）
-        ├── Supabase Auth
-        ├── Supabase PostgreSQL
+        ├── 服务端会话（HttpOnly cookie）
+        ├── 同机 SQLite（与 Next.js 同一台自有 VPS）
         ├── 对象存储（照片/音频，按保留策略）
         └── AiMealAnalyzer provider
                 └── OpenAI Responses API（可替换）
@@ -62,7 +62,7 @@ Next.js 页面 + 本地领域服务
 ### 3.1 Web/PWA 层
 
 - 移动端优先的输入、确认、保存和今日汇总界面；
-- 只调用应用服务，不直接暴露 OpenAI、Supabase service role 或第三方数据源；
+- 只调用应用服务，不直接暴露 OpenAI、数据库或第三方数据源；
 - 展示 `needs_confirmation`、置信度、范围和不确定性原因；
 - 对离线/网络失败保留输入草稿，至少让用户通过回退路径完成记录。
 
@@ -115,7 +115,7 @@ Nutrition Engine 是确定性领域服务，不依赖模型记忆。它的输入
 
 ### 3.5 持久化与数据归属
 
-生产目标使用 PostgreSQL（Supabase 托管可作为实现选项）；本地 demo 用 `localStorage` 实现同一领域对象的最小子集。对象存储只保存得到用户同意且有保留策略的照片/音频。
+生产目标使用与应用同机的 SQLite（2026-12-23 owner 决定，取代此前的 Supabase/PostgreSQL）；首期一餐一行、明细存为 JSON 快照，具体表结构见 [S4 规划](proposals/S4-auth-and-database.md)，下表是长期逻辑模型；本地 demo 用 `localStorage` 实现同一领域对象的最小子集。对象存储只保存得到用户同意且有保留策略的照片/音频。
 
 建议的逻辑数据模型：
 
@@ -239,12 +239,12 @@ AI 返回值必须验证为版本化 schema。下面是概念 JSON；实现时�
 
 ## 7. Provider 与环境配置
 
-生产目标可以提供类似以下环境变量，但没有配置时必须回退到本地实现：
+生产目标使用以下环境变量。`demo` 模式不需要配置；`cloud` 模式缺配置时启动失败，不退回本地实现：
 
 ```text
-NEXT_PUBLIC_SUPABASE_URL        # 生产 Supabase 项目地址
-NEXT_PUBLIC_SUPABASE_ANON_KEY   # 浏览器可用的 anon key
-SUPABASE_SERVICE_ROLE_KEY       # 仅服务端，禁止暴露给浏览器
+MEALNOTE_MODE                   # demo（默认）或 cloud；S4-C 实现
+MEALNOTE_DB_PATH                # cloud 必填，SQLite 文件路径
+MEALNOTE_ORIGIN                 # cloud 必填，本站地址，用于写请求来源检查
 OPENAI_API_KEY                  # 仅服务端
 OPENAI_MODEL                    # 可替换模型名
 ```
@@ -253,7 +253,7 @@ OPENAI_MODEL                    # 可替换模型名
 
 ## 8. 安全、隐私与可靠性
 
-- 使用 Supabase Auth 的生产会话和 PostgreSQL 行级权限/服务端所有权校验；
+- 归属只取自服务端会话；SQLite 没有行级权限，餐食的全部 SQL 集中在一个必须传 owner 的模块，并用双用户测试证明隔离；
 - 不信任浏览器提交的 user id、来源、营养数值和权限字段；
 - 上传照片/音频需校验类型、大小、用户所有权和留存策略；
 - 原始输入、AI 结果和营养快照分离保存，方便删除和导出；
@@ -263,4 +263,4 @@ OPENAI_MODEL                    # 可替换模型名
 
 ## 9. 为什么不引入更复杂基础设施
 
-V1 的主要未知数是中餐识别质量、用户确认成本、油量和分摊建模，而不是服务拆分。单体 Next.js + PostgreSQL 足以验证这些假设。只有当监测数据证明需要独立扩缩容、异步队列或检索系统时，才评估相应拆分；在此之前不建设微服务、Kubernetes、向量库或复杂 agent workflow。
+V1 的主要未知数是中餐识别质量、用户确认成本、油量和分摊建模，而不是服务拆分。单体 Next.js + SQLite 足以验证这些假设。只有当监测数据证明需要独立扩缩容、异步队列或检索系统时，才评估相应拆分；在此之前不建设微服务、Kubernetes、向量库或复杂 agent workflow。

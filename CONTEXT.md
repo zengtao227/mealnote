@@ -49,7 +49,7 @@ Updating a food table, recipe or engine version must not silently rewrite previo
 
 ### Production identity comes from authentication
 
-Browser-supplied `user_id` / `owner_id` is never authoritative. Production ownership must be derived from the authenticated session and enforced again at the database boundary.
+Browser-supplied `user_id` / `owner_id` is never authoritative. Production ownership must be derived from the authenticated session and enforced again at the data-access boundary: SQLite has no row-level security, so every meal query lives in one module that requires an owner id and is covered by two-user isolation tests.
 
 ### Keep the system simple
 
@@ -72,7 +72,7 @@ As of 2026-08-26:
 - independent Nutrition Engine;
 - portion/oil editing and kcal range display;
 - `localStorage` meal saving and today's summary;
-- Supabase/PostgreSQL schema, RLS, and owner-integrity migration/regression harness.
+- Supabase/PostgreSQL schema, RLS, and owner-integrity migration/regression harness (never connected to the app; superseded by SQLite on 2026-12-23, to be removed in S4-B once equivalent SQLite tests pass).
 
 ### Verified hardening checkpoints
 
@@ -119,7 +119,7 @@ PR #8 added the repository's first reusable CI workflow, merged as `80ebd37fdfb0
 
 ### Not production-ready yet
 
-The project has **not** yet completed real Supabase Auth/PostgreSQL application integration or real OpenAI multimodal quality validation. A real OpenAI key should not be deployed to a public environment yet.
+The project has **not** yet completed real account/database integration or real OpenAI multimodal quality validation. A real OpenAI key should not be deployed to a public environment yet.
 
 ## 4. Current code map
 
@@ -224,7 +224,7 @@ S3.5-E formative study kit                DONE (merged PR #14)
  ↓
 S3.5-E five-person fieldwork              WAIVED by owner 2026-12-23 (not run, not PASS)
  ↓
-S4  Supabase Auth + PostgreSQL adapter    PLAN IN REVIEW (docs/proposals/S4-auth-and-database.md)
+S4  accounts + SQLite on owner VPS        IN PROGRESS, S4-A first (docs/proposals/S4-auth-and-database.md)
  ↓
 pre-S5 source evidence                    DEFERRED
  ↓
@@ -312,4 +312,4 @@ A new developer or agent should read, in this order:
 
 S0-S3 and the S3.5 corpus, recovery UI, collision audit, first source-reviewed catalog batch, and formative-study kit are merged through PR #14. The current 8-profile synthetic text/heuristic baseline contains 90 meals / 112 expected mentions and reports 58.9% extraction recall, 52.3% specific-identity catalog coverage, 44.4% current-UI-recoverable meals, 42% analysis-failure meals, and zero silent wrong or unattributed trusted candidates. These numbers are deterministic regression evidence only, not real-user, OpenAI, nutrition-accuracy, or 10-second validation.
 
-PR #15 added a test-only OpenAI provider contract baseline. It covers the existing provider/request/fallback boundary but does not implement `source_evidence`, run a real model, or unlock S4/S5. On 2026-12-23 the owner waived the S3.5-E five-person fieldwork and lifted the runtime-code freeze, choosing to go straight to S4. The fieldwork was not run: task completion and the 10-second target remain unvalidated and must not be reported as PASS. S4 is planned in `docs/proposals/S4-auth-and-database.md`; implementation starts after that plan's independent review findings are resolved. A green formative result would apply only to the five supported flows plus the explicit unsupported-food guardrail; it must not be generalized to the corpus-wide extraction and coverage gaps. `source_evidence` remains mandatory before S5 real-key deployment.
+PR #15 added a test-only OpenAI provider contract baseline. It covers the existing provider/request/fallback boundary but does not implement `source_evidence`, run a real model, or unlock S4/S5. On 2026-12-23 the owner waived the S3.5-E five-person fieldwork and lifted the runtime-code freeze, choosing to go straight to S4. The fieldwork was not run: task completion and the 10-second target remain unvalidated and must not be reported as PASS. S4 is planned in `docs/proposals/S4-auth-and-database.md`; the independent review findings were resolved the same day, when the owner also replaced Supabase/PostgreSQL with SQLite on an owner-operated VPS. Implementation starts with S4-A; the new database/login design still needs its own review before S4-C merges. A green formative result would apply only to the five supported flows plus the explicit unsupported-food guardrail; it must not be generalized to the corpus-wide extraction and coverage gaps. `source_evidence` remains mandatory before S5 real-key deployment.

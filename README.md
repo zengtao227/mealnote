@@ -12,13 +12,13 @@ MealNote 不是综合减肥平台，也不是让模型凭空编出一个营养�
 
 | 能力 | 当前 demo | 生产目标 |
 | --- | --- | --- |
-| 登录 | 无凭据的本地 demo 登录 | Supabase Auth |
+| 登录 | 无凭据的本地 demo 登录 | 服务端会话（首期仅限邀请） |
 | 食物识别 | 默认本地启发式；已有可替换 OpenAI provider 代码 | 受鉴权、限流和成本保护的真实多模态 provider |
-| 数据保存 | 浏览器 `localStorage` | Supabase PostgreSQL + 历史 snapshot |
+| 数据保存 | 浏览器 `localStorage` | 自有 VPS 上的 SQLite + 历史 snapshot |
 | 营养计算 | 本地 fixture、标准菜谱模型和确定性计算 | 可信、版本化食物/菜谱/个人份量数据 |
 | 照片/语音 | 照片预览、浏览器语音转文字；无 key 时照片识别回退到文字 | 服务端图片理解、可审计语音转录和明确留存策略 |
 
-本地 demo 已可用于交互和数据流验证，但**真实 Supabase + OpenAI 用户环境仍是 NO-GO**，直到数据库 owner integrity、确认/营养正确性、图片/本地持久化边界、Auth 和 usage protection 依次闭合。当前批准的开发顺序见 [开发计划](docs/DEVELOPMENT_PLAN.md)，稳定项目上下文见 [CONTEXT.md](CONTEXT.md)。
+本地 demo 已可用于交互和数据流验证，但**真实账号 + OpenAI 用户环境仍是 NO-GO**，直到数据库 owner integrity、确认/营养正确性、图片/本地持久化边界、Auth 和 usage protection 依次闭合。当前批准的开发顺序见 [开发计划](docs/DEVELOPMENT_PLAN.md)，稳定项目上下文见 [CONTEXT.md](CONTEXT.md)。
 
 2026-08-25 已将 Next.js / `eslint-config-next` 从 16.2.7 升级到 16.3.3；clean Node.js 22 / Linux 验证通过 lint、typecheck、7/7 tests、production build 和 `npm audit` 0 vulnerabilities。2026-12-23 升级到 16.4.5 并清零新增依赖漏洞（PR #30）。
 
@@ -46,7 +46,7 @@ MealNote 不是综合减肥平台，也不是让模型凭空编出一个营养�
 ## 技术方向
 
 - 移动端优先的 Next.js Web/PWA 单体应用；
-- 生产目标为 Supabase Auth + PostgreSQL；
+- 生产目标为自有 VPS 上的 Next.js + 同机 SQLite（见 [S4 规划](docs/proposals/S4-auth-and-database.md)）；
 - OpenAI Responses API 通过服务端 provider 边界接入，模型可替换；
 - 自有 `food`、`recipe`、`portion profile`、`meal` 和 `nutrition estimate` 数据模型；
 - 外部数据可评估 Open Food Facts、USDA，之后再补充合规的中国食物数据；
@@ -63,7 +63,7 @@ npm install
 npm run dev
 ```
 
-然后打开终端输出的本地地址。当前本地 demo 不要求 Supabase、OpenAI 或其他云凭据；如果某个功能显示为未配置，应使用文本/手动确认回退路径，不要把 key 写入前端或提交到仓库。
+然后打开终端输出的本地地址。当前本地 demo 不要求数据库、OpenAI 或其他凭据；如果某个功能显示为未配置，应使用文本/手动确认回退路径，不要把 key 写入前端或提交到仓库。
 
 建议提交或审查前至少执行：
 

@@ -1,7 +1,7 @@
 # MealNote 开发计划
 
 **目标：** 先把当前可运行 demo 的安全、数据正确性和审计边界闭合，再接入真实账号、云端持久化和真实 AI。
-**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划待独立审查，S4/S5 尚未写代码。
+**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划已按独立审查意见修订（数据库改为自有 VPS 上的 SQLite），从 S4-A 开始实现。
 **最后复核：** 2026-12-23
 **工作方式：** 垂直切片、每步可运行、每个不确定性都保留回退；不为了“生产感”提前引入复杂基础设施。
 
@@ -22,7 +22,7 @@
 - 本地 demo 可完成：登录 → 文本/语音/照片输入 → 结构化候选 → 用户修改 → Nutrition Engine → `localStorage` 保存 → 今日汇总；
 - AI 输出使用严格 schema，模型返回的 kcal/宏量营养字段不会成为系统真值；
 - OpenAI Responses API provider 已有服务端实现，但尚未用真实 key 做质量验收；
-- Supabase/PostgreSQL schema、RLS 与 owner-integrity migration 已存在，但尚未连接真实账号应用层；
+- Supabase/PostgreSQL schema、RLS 与 owner-integrity migration 仍在仓库里，但从未连接应用；2026-12-23 owner 改用 SQLite，它们在 S4-B 有等价测试后删除；
 - Next.js 已在 PR #3 从 16.2.7 升级到 16.3.3，并在 Node.js 22 / Linux 上通过 clean lockfile、`npm ci`、lint、typecheck、unit tests、production build 和 `npm audit` 0 vulnerabilities；
 - S1 已在 PR #5 闭合跨表 owner integrity，并在 PostgreSQL 15.19 上通过顺序、特权/RLS-bypass、并发和失败迁移回滚测试；PR #5 已合并到 `main` commit `bbb7314970596bd3a753b94ebbdd119ea4027a19`；
 - S2 PR #6 首轮独立审查在 head `575b87bb75cf98af3cfe48f1a183e07f8eb3a435` 找到 2 个 P1 和 1 个 P2：在途计算旧响应覆盖新编辑、heuristic substring 把复合名称升级成可信 canonical、direct API provenance 被描述得比实际可验证性更强；这些 finding 已修复；
@@ -35,7 +35,7 @@
 - **本地 V1 demo：GO。**
 - **数据库 owner-integrity 基础：GO。** S1 已完成并合并。
 - **S2 confirmation + nutrition correctness：GO。** PR #6 已独立复审通过并合并。
-- **真实 Supabase + OpenAI 用户环境：仍为 NO-GO。**
+- **真实账号 + OpenAI 用户环境：仍为 NO-GO。**
 
 当前剩余 pre-cloud 关键边界主要是：
 
@@ -106,18 +106,18 @@ Local persistence accepts the previous raw `SavedMeal[]` format only after stric
 
 **验收证据：** 用户创建一道家庭菜后可复用；修改菜谱不改变旧餐食 snapshot；每个营养值可回溯到 food/recipe 数据源。
 
-### M3：Supabase Auth/PostgreSQL 生产骨架
+### M3：真实账号与服务端数据库（原 Supabase/PostgreSQL 方案，2026-12-23 改为 SQLite）
 
 **目标：** 在数据库所有权模型先安全的前提下，再接真实账号和服务端持久化。
 
 - [x] 初始 PostgreSQL schema、RLS policy 和 migration 文件已建立；
 - [x] 跨表 owner integrity 已闭合：`meal_items → meals`、`ai_analysis_runs → meals` 使用 owner-aware meal FK；`food_id` / `recipe_id` 只允许 system row 或 same-owner private row；
 - [x] 两用户 + privileged/RLS-bypass adversarial tests 覆盖跨 owner 关系写入、父 owner 转移、四种 catalog 并发事务顺序和失败迁移回滚；
-- [ ] Supabase Auth 登录、退出、会话过期和错误状态；
+- [ ] 登录、退出、会话过期和错误状态；
 - [ ] 服务端从 authenticated session 派生 owner，拒绝浏览器自报 `user_id` / `owner_id`；
 - [ ] Auth 接入后补真实会话下的跨账号读/改端到端测试；
 - [ ] 服务端保存 meal、items、inputs、estimates、recipes 和 ai runs；
-- [ ] localStorage 与 PostgreSQL 通过明确 storage boundary 隔离，避免页面维护两套业务规则；
+- [ ] localStorage 与服务端数据库通过明确 storage boundary 隔离，避免页面维护两套业务规则；
 - [ ] 照片/音频对象存储、删除和留存策略；
 - [ ] 导出/删除用户数据的最小路径。
 
@@ -280,11 +280,11 @@ Local persistence accepts the previous raw `SavedMeal[]` format only after stric
 
 **边界：** PR #15 是 proposal D 的 6/7 contract baseline，不是完整 D、真实模型质量评估或 S5。它没有修改生产 runtime，merge commit 为 `0258a7a221ce7e5f34958648818ca493560f02eb`。
 
-### S4 — Supabase Auth + PostgreSQL adapter
+### S4 — 真实账号 + 服务端 SQLite
 
-详细规划：[`docs/proposals/S4-auth-and-database.md`](proposals/S4-auth-and-database.md)（待独立审查）。
+详细规划：[`docs/proposals/S4-auth-and-database.md`](proposals/S4-auth-and-database.md)（独立审查意见已处理）。
 
-只有 S1/S2/S3 的边界完成后开始真实账号接入与用户历史迁移；数据库 owner integrity 已是前置基础，不应在 S4 重新设计。
+只有 S1/S2/S3 的边界完成后开始真实账号接入。S1 的跨表归属约束属于 PostgreSQL 方案；SQLite 方案一餐一行、主键带 owner，不存在跨 owner 的表间引用，隔离由 S4-B 的双用户测试重新证明。
 
 ### S5 — 真实 OpenAI quality slice
 
@@ -338,13 +338,13 @@ npm run build
 - **异步计算 freshness：** UI 只有与当前 review revision 一致的 calculation response 才能成为当前 nutrition；旧请求在 review state 改变时 abort/invalidated；
 - **provenance verification：** S2 当前 API 没有服务端原始 analysis binding，因此 review provenance、confirmation 和 recognition metadata 只能标记为 `client-reported`；以后建立服务端绑定后才能升级为 verified；
 - **local demo：** 保持为无云凭据的开发/回退模式，但不能冒充生产账号；
-- **PostgreSQL/RLS：** 作为生产 authority；S1 已闭合关系级 owner integrity，S4 再接真实 Auth/session；
+- **数据库：** 2026-12-23 owner 决定用自有 VPS 上的 SQLite，取代 Supabase/PostgreSQL。代价是没有 RLS 这层数据库兜底，用集中的数据模块和双用户测试补上；
 - **真实 OpenAI key：** 最后接入，必须位于 Auth + usage protection 之后；
 - **不引入微服务/Kubernetes/vector DB：** 除非后续真实负载证明需要。
 
 ## 8. 下一步
 
-S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。S3.5-E 形成性真人测试由 owner 于 2026-12-23 豁免，没有执行，不得标为 PASS。下一步是独立审查 [S4 规划](proposals/S4-auth-and-database.md)，处理审查意见后按 S4-A → S4-E 分片开发。
+S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。S3.5-E 形成性真人测试由 owner 于 2026-12-23 豁免，没有执行，不得标为 PASS。[S4 规划](proposals/S4-auth-and-database.md) 的独立审查意见已处理，按 S4-A → S4-E 分片开发。
 
 `source_evidence` 与 provider contract 的 evidence-mismatch case 仍是必须完成的真实模型信任门，但不阻塞 S4；它们必须在 S5 配置真实 key 前完成。PR #15 已覆盖其余现有 provider contract，但没有运行真实模型。
 

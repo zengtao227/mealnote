@@ -1,0 +1,12 @@
+#!/bin/bash
+# Operator entry point, installed as /usr/local/sbin/mealnote-admin and run with sudo.
+set -euo pipefail
+cd /opt/mealnote/current
+script=scripts/admin.ts
+if [ "${1:-}" = backup ]; then
+  script=scripts/backup.ts
+  shift
+fi
+exec setpriv --reuid=mealnote --regid=mealnote --clear-groups --no-new-privs \
+  bash -c 'umask 077; set -a; . /etc/mealnote/app.env; set +a; exec /usr/bin/node --no-warnings "$@"' \
+  _ "$script" "$@"

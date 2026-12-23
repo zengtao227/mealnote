@@ -50,3 +50,38 @@ jobs:
       # 项目策略是 0 vulnerabilities；--audit-level=low 让任何等级的新漏洞都直接失败
       - name: audit
         run: npm audit --audit-level=low
+
+  # 部署包：生产机是 arm64，sharp 带原生模块，所以在同架构上构建；不在生产机上构建
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: install
+        run: npm ci
+
+      - name: build
+        run: npm run build
+        env:
+          BUILD_STANDALONE: "1"
+
+      - name: assemble
+        run: bash deploy/package.sh
+
+      - name: smoke test
+        run: bash deploy/smoke-test.sh
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mealnote-linux-arm64
+          path: mealnote.tar.gz
+          retention-days: 30
+          if-no-files-found: error

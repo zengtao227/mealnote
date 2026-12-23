@@ -143,13 +143,22 @@ describe("login", () => {
     }
   });
 
-  it("pauses after repeated failures, also for a valid code", async () => {
-    for (let count: number = 0; count < 30; count += 1) {
-      await app.login.POST(post("/api/auth/login", { code: "ABCDEFGH" }));
+  it("pauses only the source that keeps failing, also for its valid codes", async () => {
+    const attempt = async (code: string, source?: string): Promise<number> => {
+      const headers = source === undefined ? undefined : { "X-Real-IP": source };
+      const response = await app.login.POST(
+        post("/api/auth/login", { code }, { origin: ORIGIN, headers }),
+      );
+      return response.status;
+    };
+    for (const source of ["192.0.2.1", undefined]) {
+      for (let count: number = 0; count < 10; count += 1) {
+        expect(await attempt("ABCDEFGH", source)).toBe(401);
+      }
+      expect(await attempt(newCode(), source)).toBe(429);
     }
-    const response = await app.login.POST(post("/api/auth/login", { code: newCode() }));
-    expect(response.status).toBe(429);
     expect(app.auth.listSessions(database(), alice.id)).toEqual([]);
+    expect(await attempt(newCode(), "192.0.2.2")).toBe(200);
   });
 
   it.each(["user_id", "owner_id"])("rejects a body that names its own %s", async (field) => {

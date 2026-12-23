@@ -153,17 +153,24 @@ export function revokeSession(
   return Number(result.changes) === 1;
 }
 
-/** Site-wide on purpose: client addresses are not trusted, and guessing is spread over all codes. */
+/**
+ * One source is stopped early, so it cannot lock everybody else out. The much higher total still
+ * bounds guessing from many sources, and with it the memory used here.
+ */
 export class LoginFailureLimit {
-  private readonly maxFailures: number = 30;
-  private failures: number[] = [];
+  private readonly maxPerSource: number = 10;
+  private readonly maxTotal: number = 300;
+  private failures: { source: string; at: number }[] = [];
 
-  isBlocked(now: number = Date.now()): boolean {
-    this.failures = this.failures.filter((at: number) => at > now - CODE_LIFETIME_MS);
-    return this.failures.length >= this.maxFailures;
+  isBlocked(source: string, now: number = Date.now()): boolean {
+    this.failures = this.failures.filter(({ at }) => at > now - CODE_LIFETIME_MS);
+    return (
+      this.failures.length >= this.maxTotal ||
+      this.failures.filter((failure) => failure.source === source).length >= this.maxPerSource
+    );
   }
 
-  recordFailure(now: number = Date.now()): void {
-    this.failures.push(now);
+  recordFailure(source: string, now: number = Date.now()): void {
+    this.failures.push({ source, at: now });
   }
 }

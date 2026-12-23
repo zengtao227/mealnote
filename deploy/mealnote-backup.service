@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the MealNote database to another machine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# BACKUP_USER's SSH configuration reaches the backup machine; set User= in a drop-in.
+# BACKUP_SSH_HOST, BACKUP_DIR
+EnvironmentFile=/etc/mealnote/backup.env
+ExecStart=/opt/mealnote/current/deploy/backup.sh

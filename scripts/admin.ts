@@ -10,6 +10,7 @@ import {
   listUsers,
   revokeSession,
 } from "../src/lib/server/auth.ts";
+import { parseDatabasePath } from "../src/lib/server/config.ts";
 import { openDatabase } from "../src/lib/server/database.ts";
 
 const USAGE: string = `用法：
@@ -39,7 +40,7 @@ function run(): void {
   if (!path) {
     throw new Error("请设置 MEALNOTE_DB_PATH。");
   }
-  const database = openDatabase(path);
+  const database = openDatabase(parseDatabasePath(path));
   try {
     switch (positionals[0]) {
       case "create-user":

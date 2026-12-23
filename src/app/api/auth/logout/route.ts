@@ -1,8 +1,9 @@
 import type { NextResponse } from "next/server";
-import { endSession } from "@/lib/server/auth";
+import { endSession, findSessionUser } from "@/lib/server/auth";
 import {
   clearSessionCookie,
   privateJson,
+  rejectChangedAccount,
   rejectCrossSite,
   sessionToken,
 } from "@/lib/server/request-access";
@@ -17,7 +18,14 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (crossSite) {
     return crossSite;
   }
-  endSession(sharedDatabase(config.databasePath), sessionToken(request));
+  const database = sharedDatabase(config.databasePath);
+  const token: string | undefined = sessionToken(request);
+  const user = findSessionUser(database, token);
+  const changedAccount: NextResponse | undefined = user && rejectChangedAccount(request, user);
+  if (changedAccount) {
+    return changedAccount;
+  }
+  endSession(database, token);
   const response: NextResponse = privateJson({ ok: true });
   clearSessionCookie(response);
   return response;

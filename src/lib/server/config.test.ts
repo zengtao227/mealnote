@@ -26,6 +26,10 @@ describe("readServerConfig", () => {
   it.each([
     ["unknown mode", { ...CLOUD, MEALNOTE_MODE: "production" }, /只能是 demo 或 cloud/],
     ["missing database", { ...CLOUD, MEALNOTE_DB_PATH: undefined }, /必须同时设置/],
+    ["an in-memory database", { ...CLOUD, MEALNOTE_DB_PATH: ":memory:" }, /绝对路径/],
+    ["an in-memory URI", { ...CLOUD, MEALNOTE_DB_PATH: "file::memory:?cache=shared" }, /绝对路径/],
+    ["a blank database path", { ...CLOUD, MEALNOTE_DB_PATH: "   " }, /绝对路径/],
+    ["a relative database path", { ...CLOUD, MEALNOTE_DB_PATH: "data/test.db" }, /绝对路径/],
     ["missing origin", { ...CLOUD, MEALNOTE_ORIGIN: undefined }, /必须同时设置/],
     ["forgotten mode with a database", { MEALNOTE_DB_PATH: "/data/test.db" }, /不是 cloud/],
     ["forgotten mode with an origin", { MEALNOTE_ORIGIN: "https://meal.example" }, /不是 cloud/],

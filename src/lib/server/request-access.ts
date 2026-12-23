@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ACCOUNT_HEADER } from "@/lib/http/account-header";
 import { findSessionUser, SESSION_LIFETIME_SECONDS, type User } from "@/lib/server/auth";
 import type { ServerConfig } from "@/lib/server/config";
 import { serverConfig, sharedDatabase } from "@/lib/server/runtime";
@@ -54,6 +55,16 @@ export function requireUser(request: Request, config: CloudConfig): User | NextR
   );
 }
 
+/**
+ * Another tab may have signed in as someone else, which swaps the cookie under an open page.
+ * The header only refuses such a request; who the user is always comes from the session.
+ */
+export function rejectChangedAccount(request: Request, user: User): NextResponse | undefined {
+  return request.headers.get(ACCOUNT_HEADER) === user.id
+    ? undefined
+    : privateJson({ error: "登录账号已切换。", code: "account-changed", user }, 409);
+}
+
 export interface WriteAccess {
   mode: ServerConfig["mode"];
   denied?: NextResponse;
@@ -70,7 +81,8 @@ export function checkWriteAccess(request: Request): WriteAccess {
     return { mode: config.mode, denied: crossSite };
   }
   const user: User | NextResponse = requireUser(request, config);
-  return user instanceof NextResponse
-    ? { mode: config.mode, denied: user }
-    : { mode: config.mode };
+  return {
+    mode: config.mode,
+    denied: user instanceof NextResponse ? user : rejectChangedAccount(request, user),
+  };
 }

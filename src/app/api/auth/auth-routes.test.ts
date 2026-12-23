@@ -35,6 +35,8 @@ type App = Awaited<ReturnType<typeof loadApp>>;
 interface RequestOptions {
   origin?: string;
   cookie?: string;
+  /** The account the page shows; null sends no header. */
+  account?: string | null;
   headers?: Record<string, string>;
 }
 
@@ -45,6 +47,7 @@ function post(path: string, body: unknown, options: RequestOptions = { origin: O
       "Content-Type": "application/json",
       ...(options.origin === undefined ? {} : { Origin: options.origin }),
       ...(options.cookie === undefined ? {} : { Cookie: options.cookie }),
+      ...(options.account === null ? {} : { "X-MealNote-Account": options.account ?? alice.id }),
       ...options.headers,
     },
     body: JSON.stringify(body),
@@ -63,8 +66,9 @@ function newCode(): string {
   return app.auth.issueLoginCode(database(), alice.id).code;
 }
 
-async function signIn(): Promise<string> {
-  const response = await app.login.POST(post("/api/auth/login", { code: newCode() }));
+async function signIn(user: User = alice): Promise<string> {
+  const { code } = app.auth.issueLoginCode(database(), user.id);
+  const response = await app.login.POST(post("/api/auth/login", { code }));
   return (response.headers.get("set-cookie") ?? "").split(";")[0];
 }
 
@@ -263,6 +267,25 @@ describe("sessions on protected routes", () => {
     for (const response of [...accepted, ...rejected, unrecognized]) {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
     }
+  });
+
+  it("refuses a page that shows another account than the session, and keeps that session", async () => {
+    const bob: User = app.auth.createUser(database(), "Bob");
+    const cookie: string = await signIn(bob);
+    for (const account of [alice.id, null]) {
+      const options: RequestOptions = { origin: ORIGIN, cookie, account };
+      const responses = [
+        await app.analyze.POST(post("/api/analyze", meal, options)),
+        await app.calculate.POST(post("/api/nutrition/calculate", { items: [] }, options)),
+        await app.logout.POST(post("/api/auth/logout", {}, options)),
+      ];
+      for (const response of responses) {
+        expect(response.status).toBe(409);
+        expect(response.headers.get("set-cookie")).toBeNull();
+        expect(await response.json()).toMatchObject({ code: "account-changed", user: bob });
+      }
+    }
+    expect(await sessionStatus(cookie)).toBe(200);
   });
 
   it("refuses photos on the server in cloud mode", async () => {

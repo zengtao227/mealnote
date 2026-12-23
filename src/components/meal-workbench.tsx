@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import {
   type ReactNode,
 } from "react";
 import { AccountSignIn, type AccountUser } from "@/components/account-sign-in";
+import { ACCOUNT_HEADER } from "@/lib/http/account-header";
 import type { InputSource, MealAnalysis, OilLevel } from "@/lib/ai/meal-analysis-schema";
 import type { NutritionResult } from "@/lib/nutrition/engine";
 import { RequestRevisionGuard, type RequestRevisionToken } from "@/lib/nutrition/request-guard";
@@ -77,19 +79,22 @@ interface MealDraft {
   saved: boolean;
 }
 
-interface AnalysisApiResponse {
+interface AccountProblem {
+  code?: string;
+  user?: AccountUser;
+}
+
+interface AnalysisApiResponse extends AccountProblem {
   analysis?: MealAnalysis;
   unmatched_segments?: string[];
   provider?: string;
   warning?: string;
   error?: string;
-  code?: string;
 }
 
-interface NutritionApiResponse {
+interface NutritionApiResponse extends AccountProblem {
   nutrition?: NutritionResult;
   error?: string;
-  code?: string;
 }
 
 interface SpeechResultEvent {
@@ -255,6 +260,37 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     return (): void => window.clearTimeout(timeoutId);
   }, [mode]);
 
+  const recheckAccount = useEffectEvent(async (): Promise<void> => {
+    const shownAccountId: string | undefined = draftOwnerIdRef.current;
+    if (document.visibilityState !== "visible" || !profileName) {
+      return;
+    }
+    let body: AccountProblem;
+    try {
+      const response: Response = await fetch("/api/auth/session");
+      body = (await response.json()) as AccountProblem;
+    } catch {
+      // Offline: the server still checks the account on every request.
+      return;
+    }
+    if (draftOwnerIdRef.current !== shownAccountId) {
+      return;
+    }
+    if (body.user && body.user.id !== shownAccountId) {
+      switchAccount(body.user);
+    }
+    handleAccountProblem(body);
+  });
+
+  useEffect(() => {
+    if (mode !== "cloud") {
+      return;
+    }
+    const handleVisibility = (): void => void recheckAccount();
+    document.addEventListener("visibilitychange", handleVisibility);
+    return (): void => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [mode]);
+
   const todayMeals: SavedMeal[] = useMemo(() => {
     const today: string = new Date().toDateString();
     return savedMeals.filter((meal: SavedMeal) => new Date(meal.created_at).toDateString() === today);
@@ -348,8 +384,17 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     setError(undefined);
   }
 
-  function handleExpiredSession(code: string | undefined): boolean {
-    if (code !== "signed-out") {
+  function switchAccount(user: AccountUser): void {
+    acceptAccount(user);
+    setError(`这个浏览器已改用“${user.display_name}”登录，之前账号的内容已清空。`);
+  }
+
+  function handleAccountProblem(body: AccountProblem): boolean {
+    if (body.code === "account-changed" && body.user) {
+      switchAccount(body.user);
+      return true;
+    }
+    if (body.code !== "signed-out") {
       return false;
     }
     setProfileName(null);
@@ -357,9 +402,23 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     return true;
   }
 
+  function requestHeaders(): Record<string, string> {
+    const accountId: string | undefined = draftOwnerIdRef.current;
+    return {
+      "Content-Type": "application/json",
+      ...(accountId ? { [ACCOUNT_HEADER]: accountId } : {}),
+    };
+  }
+
   async function signOutAccount(): Promise<void> {
     try {
-      const response: Response = await fetch("/api/auth/logout", { method: "POST" });
+      const response: Response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: requestHeaders(),
+      });
+      if (handleAccountProblem((await response.json()) as AccountProblem)) {
+        return;
+      }
       if (!response.ok) {
         throw new Error("logout failed");
       }
@@ -530,7 +589,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     try {
       const response: Response = await fetch("/api/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders(),
         body: JSON.stringify({
           text: mealText,
           source: deriveSource(inputMode, Boolean(imageDataUrl)),
@@ -542,7 +601,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
       if (!analysisGuardRef.current.isCurrent(requestToken)) {
         return;
       }
-      if (handleExpiredSession(body.code)) {
+      if (handleAccountProblem(body)) {
         return;
       }
       const nothingRecognized: boolean = body.code === "no-food-recognized";
@@ -726,7 +785,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
     try {
       const response: Response = await fetch("/api/nutrition/calculate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders(),
         body: JSON.stringify({
           items: analysis.items.map((draft: ReviewDraftItem) => draft.input),
         }),
@@ -736,7 +795,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
       if (!calculationGuardRef.current.isCurrent(requestToken)) {
         return;
       }
-      if (handleExpiredSession(body.code)) {
+      if (handleAccountProblem(body)) {
         return;
       }
       if (!response.ok || !body.nutrition) {
@@ -962,15 +1021,17 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
               <span>{mealText.length}/1000</span>
             </div>
 
-            <input
-              ref={fileInputRef}
-              className="visually-hidden"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              capture="environment"
-              onChange={handleFile}
-              aria-label="选择餐食照片"
-            />
+            {mode === "demo" ? (
+              <input
+                ref={fileInputRef}
+                className="visually-hidden"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                onChange={handleFile}
+                aria-label="选择餐食照片"
+              />
+            ) : null}
             {imageDataUrl ? (
               <div className="image-preview">
                 <Image src={imageDataUrl} alt="待识别的餐食照片" width={112} height={84} unoptimized />

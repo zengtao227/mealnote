@@ -65,13 +65,14 @@ function schemaVersion(database: DatabaseSync): number {
 }
 
 function migrate(database: DatabaseSync, migrations: readonly string[]): void {
-  if (schemaVersion(database) > migrations.length) {
-    throw new Error("数据库结构比当前程序新，已停止启动。请部署新版程序。");
-  }
   migrations.forEach((migration: string, index: number) => {
     transaction(database, () => {
-      // Read inside the write lock: a second process may have just applied this step.
-      if (schemaVersion(database) > index) {
+      // Read inside the write lock: another process, possibly newer, may have just upgraded.
+      const version: number = schemaVersion(database);
+      if (version > migrations.length) {
+        throw new Error("数据库结构比当前程序新，已停止启动。请部署新版程序。");
+      }
+      if (version > index) {
         return;
       }
       database.exec(migration);

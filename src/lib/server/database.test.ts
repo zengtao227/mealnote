@@ -1,6 +1,10 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, transaction } from "@/lib/server/database";
 
@@ -51,6 +55,63 @@ describe("openDatabase", () => {
   it("refuses a database written by a newer program", () => {
     openDatabase(path, [FIRST_STEP, "CREATE TABLE second (value TEXT)"]).close();
     expect(() => openDatabase(path, [FIRST_STEP])).toThrow(/数据库结构比当前程序新/);
+  });
+
+  it("refuses a newer database that commits while this program waits for the lock", async () => {
+    openDatabase(path, [FIRST_STEP]).close();
+    const newer: DatabaseSync = new DatabaseSync(path);
+    newer.exec("BEGIN IMMEDIATE; PRAGMA user_version = 2");
+
+    // openDatabase blocks its thread while waiting, so the older program needs its own process.
+    const moduleUrl: string = pathToFileURL("src/lib/server/database.ts").href;
+    const older = spawn(process.execPath, [
+      "--input-type=module",
+      "--eval",
+      `const { openDatabase } = await import(${JSON.stringify(moduleUrl)});
+       console.log("opening");
+       openDatabase(${JSON.stringify(path)}, [${JSON.stringify(FIRST_STEP)}]);
+       console.log("started");`,
+    ]);
+    let output: string = "";
+    older.stderr.on("data", (chunk: Buffer) => (output += chunk));
+    const opening: Promise<void> = new Promise((resolve) =>
+      older.stdout.on("data", (chunk: Buffer) => {
+        output += chunk;
+        resolve();
+      }),
+    );
+    const exitCode: Promise<number | null> = new Promise((resolve) => older.on("close", resolve));
+    await opening;
+    await delay(300);
+    newer.exec("COMMIT");
+    newer.close();
+
+    expect(await exitCode).toBe(1);
+    expect(output).toContain("数据库结构比当前程序新");
+    expect(output).not.toContain("started");
+  });
+
+  it("keeps the first schema and its users when adding the login tables fails", () => {
+    const database = openDatabase(path);
+    database.exec(`
+      DROP TABLE login_codes;
+      DROP TABLE sessions;
+      CREATE TABLE sessions (blocker TEXT);
+      INSERT INTO users VALUES ('u', 'kept', 'now');
+      PRAGMA user_version = 1;
+    `);
+    database.close();
+
+    expect(() => openDatabase(path)).toThrow(/table sessions already exists/);
+    const after: DatabaseSync = new DatabaseSync(path);
+    expect(after.prepare("PRAGMA user_version").get()).toEqual({ user_version: 1 });
+    expect(after.prepare("SELECT display_name FROM users").all()).toEqual([
+      { display_name: "kept" },
+    ]);
+    expect(
+      after.prepare("SELECT name FROM sqlite_schema WHERE name = 'login_codes'").all(),
+    ).toEqual([]);
+    after.close();
   });
 
   it("enforces foreign keys on every connection", () => {

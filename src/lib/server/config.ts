@@ -1,3 +1,5 @@
+import { isAbsolute } from "node:path";
+
 export type ServerConfig =
   | { mode: "demo" }
   | { mode: "cloud"; databasePath: string; origin: string };
@@ -11,6 +13,14 @@ function parseOrigin(value: string): string {
     throw new Error("MEALNOTE_ORIGIN 必须是完整的 https 站点地址，不带路径和结尾斜杠。");
   }
   return url.origin;
+}
+
+/** Also refuses ":memory:" and "file:" addresses, which would lose every account on restart. */
+export function parseDatabasePath(value: string): string {
+  if (!isAbsolute(value)) {
+    throw new Error("MEALNOTE_DB_PATH 必须是数据库文件的绝对路径。");
+  }
+  return value;
 }
 
 /** Fails instead of falling back: a misconfigured deployment must not silently become a demo. */
@@ -31,5 +41,5 @@ export function readServerConfig(environment: Environment): ServerConfig {
   if (!databasePath || !origin) {
     throw new Error("cloud 模式必须同时设置 MEALNOTE_DB_PATH 和 MEALNOTE_ORIGIN。");
   }
-  return { mode, databasePath, origin: parseOrigin(origin) };
+  return { mode, databasePath: parseDatabasePath(databasePath), origin: parseOrigin(origin) };
 }

@@ -1,0 +1,28 @@
+[Unit]
+Description=MealNote
+After=network.target
+
+[Service]
+Type=simple
+User=mealnote
+Group=mealnote
+UMask=0077
+WorkingDirectory=/opt/mealnote/current
+ExecStart=/usr/bin/node server.js
+StateDirectory=mealnote
+StateDirectoryMode=0700
+Environment=NODE_ENV=production
+# Loopback only: the login limit trusts the address header set by the reverse proxy.
+Environment=HOSTNAME=127.0.0.1
+# PORT, MEALNOTE_MODE, MEALNOTE_DB_PATH, MEALNOTE_ORIGIN
+EnvironmentFile=/etc/mealnote/app.env
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=1G
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

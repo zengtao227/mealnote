@@ -137,13 +137,26 @@ describe("sessions", () => {
 });
 
 describe("LoginFailureLimit", () => {
-  it("blocks after 30 failures and recovers after ten minutes", () => {
-    const limit = new LoginFailureLimit();
-    for (let count: number = 0; count < 30; count += 1) {
-      expect(limit.isBlocked(0)).toBe(false);
-      limit.recordFailure(0);
+  function fail(limit: LoginFailureLimit, source: string, times: number): void {
+    for (let count: number = 0; count < times; count += 1) {
+      expect(limit.isBlocked(source, 0)).toBe(false);
+      limit.recordFailure(source, 0);
     }
-    expect(limit.isBlocked(10 * MINUTE - 1)).toBe(true);
-    expect(limit.isBlocked(10 * MINUTE)).toBe(false);
+  }
+
+  it("blocks one source after 10 failures, not the others, and recovers after ten minutes", () => {
+    const limit = new LoginFailureLimit();
+    fail(limit, "a", 10);
+    expect(limit.isBlocked("a", 10 * MINUTE - 1)).toBe(true);
+    expect(limit.isBlocked("b", 10 * MINUTE - 1)).toBe(false);
+    expect(limit.isBlocked("a", 10 * MINUTE)).toBe(false);
+  });
+
+  it("still stops guessing spread over many sources", () => {
+    const limit = new LoginFailureLimit();
+    for (let source: number = 0; source < 30; source += 1) {
+      fail(limit, String(source), 10);
+    }
+    expect(limit.isBlocked("new", 0)).toBe(true);
   });
 });

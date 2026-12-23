@@ -938,8 +938,8 @@ export function MealWorkbench() {
               />
             ) : null}
             <div className="food-list">
-              {analysis.items.map(({ input: item, gramsText }: ReviewDraftItem, index: number) => (
-                <article className="food-item" key={`${item.food_name}-${index}`}>
+              {analysis.items.map(({ id, input: item, gramsText }: ReviewDraftItem, index: number) => (
+                <article className="food-item" key={id}>
                   <div className="food-item-title">
                     <span>{index + 1}</span>
                     <input

@@ -52,6 +52,13 @@ describe("review draft weight input", () => {
     expect(calculationBlocker([changed])).toBe("还有 1 项待明确确认");
   });
 
+  it("keeps a unique identity through edits, also for two entries of the same food", () => {
+    const first = acknowledgedRice();
+    const second = acknowledgedRice();
+    expect(first.id).not.toBe(second.id);
+    expect(editGramsText(first, "321").id).toBe(first.id);
+  });
+
   it("blocks calculation of an empty meal", () => {
     expect(calculationBlocker([])).toBe("请先添加至少一项食物");
   });

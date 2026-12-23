@@ -6,7 +6,7 @@ import type { ServerConfig } from "@/lib/server/config";
 import { serverConfig, sharedDatabase } from "@/lib/server/runtime";
 
 const SESSION_COOKIE: string = "__Host-mealnote_session";
-const COOKIE_ATTRIBUTES: string = "Path=/; HttpOnly; Secure; SameSite=Lax";
+export const COOKIE_ATTRIBUTES: string = "Path=/; HttpOnly; Secure; SameSite=Lax";
 
 export type CloudConfig = Extract<ServerConfig, { mode: "cloud" }>;
 
@@ -18,14 +18,26 @@ export function privateJson(body: unknown, status: number = 200): NextResponse {
   });
 }
 
-export function sessionToken(request: Request): string | undefined {
-  const prefix: string = `${SESSION_COOKIE}=`;
+/**
+ * Set by the reverse proxy, which overwrites whatever the client sent (deploy/Caddyfile.snippet).
+ * Used for counting only. Requests without it share one count.
+ */
+export function requestSource(request: Request): string {
+  return request.headers.get("x-real-ip") ?? "unknown";
+}
+
+export function readCookie(request: Request, name: string): string | undefined {
+  const prefix: string = `${name}=`;
   return request.headers
     .get("cookie")
     ?.split(";")
     .map((part: string) => part.trim())
     .find((part: string) => part.startsWith(prefix))
     ?.slice(prefix.length);
+}
+
+export function sessionToken(request: Request): string | undefined {
+  return readCookie(request, SESSION_COOKIE);
 }
 
 export function setSessionCookie(response: NextResponse, token: string): void {

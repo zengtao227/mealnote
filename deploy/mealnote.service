@@ -16,6 +16,8 @@ Environment=NODE_ENV=production
 Environment=HOSTNAME=127.0.0.1
 # PORT, MEALNOTE_MODE, MEALNOTE_DB_PATH, MEALNOTE_ORIGIN
 EnvironmentFile=/etc/mealnote/app.env
+# Sign-in keys, read by systemd as root. Kept apart because mealnote-admin runs app.env as shell.
+EnvironmentFile=-/etc/mealnote/secrets.env
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

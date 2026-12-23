@@ -1,0 +1,41 @@
+#!/bin/bash
+# Stores the keys for one way to sign in, typed without echo, and restarts the service.
+# Installed as /usr/local/sbin/mealnote-login-keys and run with sudo.
+set -euo pipefail
+file=/etc/mealnote/secrets.env
+case "${1:-}" in
+  mail) names=(MEALNOTE_RESEND_API_KEY MEALNOTE_MAIL_FROM) ;;
+  google) names=(MEALNOTE_GOOGLE_CLIENT_ID MEALNOTE_GOOGLE_CLIENT_SECRET) ;;
+  *) echo "用法：mealnote-login-keys mail|google" >&2; exit 1 ;;
+esac
+
+umask 077
+new=$(mktemp "$file.XXXXXX")
+old=$(mktemp "$file.XXXXXX")
+trap 'rm -f "$new" "$old"' EXIT
+if [ -f "$file" ]; then
+  cat "$file" > "$old"
+  grep -vE "^(${names[0]}|${names[1]})=" "$file" > "$new" || true
+fi
+for name in "${names[@]}"; do
+  read -rsp "${name}（输入时不显示）：" value
+  echo
+  # Nothing here needs quoting in a systemd environment file.
+  if ! [[ "$value" =~ ^[A-Za-z0-9_.@-]+$ ]]; then
+    echo "内容为空或含有不该有的字符，没有改动。" >&2
+    exit 1
+  fi
+  printf '%s=%s\n' "$name" "$value" >> "$new"
+done
+
+mv "$new" "$file"
+systemctl restart mealnote || true
+sleep 3
+if systemctl is-active --quiet mealnote; then
+  echo "已保存，服务已重启。"
+else
+  cat "$old" > "$file"
+  systemctl restart mealnote
+  echo "新配置无法启动，已还原。查看原因：journalctl -u mealnote -n 20" >&2
+  exit 1
+fi

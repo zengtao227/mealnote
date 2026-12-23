@@ -28,7 +28,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { AccountSignIn } from "@/components/account-sign-in";
+import { AccountSignIn, type SignInMethods } from "@/components/account-sign-in";
 import { MealHistory } from "@/components/meal-history";
 import { ACCOUNT_HEADER } from "@/lib/http/account-header";
 import type { InputSource, MealAnalysis, OilLevel } from "@/lib/ai/meal-analysis-schema";
@@ -192,7 +192,13 @@ function ReviewEditNote({ item }: { item: NutritionInputItem }): ReactNode {
   );
 }
 
-export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
+interface MealWorkbenchProps {
+  mode: "demo" | "cloud";
+  signInMethods: SignInMethods;
+  signInNotice?: string;
+}
+
+export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkbenchProps) {
   const draftOwnerIdRef = useRef<string | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addMissingButtonRef = useRef<HTMLButtonElement>(null);
@@ -217,7 +223,7 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
   const [nutrition, setNutrition] = useState<NutritionResult | undefined>();
   const [provider, setProvider] = useState<string | undefined>();
   const [warning, setWarning] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>(signInNotice);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
   const [nutritionVersion, setNutritionVersion] = useState<NutritionVersion | undefined>();
@@ -978,7 +984,13 @@ export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
   }
 
   if (!profileName && mode === "cloud") {
-    return <AccountSignIn notice={error} onSignedIn={acceptAccount} />;
+    // Google sign-in reloads the page, which would drop a meal that is not saved yet.
+    const hasUnsavedMeal: boolean = mealText.trim() !== "" || analysis !== undefined;
+    const methods: SignInMethods = {
+      ...signInMethods,
+      google: signInMethods.google && !(hasUnsavedMeal && signInMethods.email),
+    };
+    return <AccountSignIn methods={methods} notice={error} onSignedIn={acceptAccount} />;
   }
 
   if (!profileName) {

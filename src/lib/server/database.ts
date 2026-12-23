@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 /** Append only: a released step is never edited, because deployed databases have already run it. */
-const MIGRATIONS: readonly string[] = [
+export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE users (
     id TEXT PRIMARY KEY NOT NULL,
@@ -41,6 +41,24 @@ const MIGRATIONS: readonly string[] = [
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     revoked_at TEXT
+  ) STRICT;
+  `,
+  // Codes live ten minutes, so the old table is replaced instead of converted.
+  `
+  ALTER TABLE users ADD COLUMN email TEXT;
+  ALTER TABLE users ADD COLUMN google_sub TEXT;
+  CREATE UNIQUE INDEX users_by_email ON users (email);
+  CREATE UNIQUE INDEX users_by_google_sub ON users (google_sub);
+
+  DROP TABLE login_codes;
+  CREATE TABLE login_codes (
+    code_hash TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT REFERENCES users (id),
+    email TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    CHECK ((user_id IS NULL) <> (email IS NULL))
   ) STRICT;
   `,
 ];

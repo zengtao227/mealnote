@@ -23,7 +23,23 @@ describe("readServerConfig", () => {
     });
   });
 
+  it("reads the optional ways to sign in", () => {
+    const config = readServerConfig({
+      ...CLOUD,
+      MEALNOTE_RESEND_API_KEY: "key",
+      MEALNOTE_MAIL_FROM: "login@meal.example",
+      MEALNOTE_GOOGLE_CLIENT_ID: "id",
+      MEALNOTE_GOOGLE_CLIENT_SECRET: "secret",
+    });
+    expect(config).toMatchObject({
+      mail: { apiKey: "key", from: "login@meal.example" },
+      google: { clientId: "id", clientSecret: "secret" },
+    });
+  });
+
   it.each([
+    ["half a mail setup", { ...CLOUD, MEALNOTE_RESEND_API_KEY: "key" }, /MAIL_FROM 必须同时设置/],
+    ["half a Google setup", { ...CLOUD, MEALNOTE_GOOGLE_CLIENT_SECRET: "s" }, /必须同时设置/],
     ["unknown mode", { ...CLOUD, MEALNOTE_MODE: "production" }, /只能是 demo 或 cloud/],
     ["missing database", { ...CLOUD, MEALNOTE_DB_PATH: undefined }, /必须同时设置/],
     ["an in-memory database", { ...CLOUD, MEALNOTE_DB_PATH: ":memory:" }, /绝对路径/],

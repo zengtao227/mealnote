@@ -58,6 +58,15 @@
 - [x] 375 px 宽度走完整流程，无横向溢出、无控制台错误。
 - [x] 从备份恢复到空文件，用户数、餐食数和归属与原库一致。
 
+### 公开登录（owner 2026-12-23 新增）
+- [x] 任何邮箱都能收码登录，第一次自动建账号；核销前不建账号。
+- [x] 同一个 Gmail 用两种方式登录是同一个账号；两个邮箱互相看不到记录。
+- [x] 每天 50 封、每邮箱 5 封、每来源 10 封的上限有效，并发时也不超。
+- [x] Google 登录缺少或伪造 `state`、令牌不属于本次登录时都被拒绝。
+- [x] 旧数据库升级后，用户、会话和餐食都还在。
+- [ ] 线上真实收信：Gmail 和 QQ 邮箱各一次。
+- [ ] 线上真实 Google 登录，手机走一遍。
+
 ## Verification
 
 - 每片：`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`、`npm audit --audit-level=low`、`git diff --check`

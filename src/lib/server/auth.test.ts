@@ -2,17 +2,22 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createUser,
+  deleteUser,
   endSession,
   findSessionUser,
+  issueEmailCode,
   issueLoginCode,
   listSessions,
-  LoginFailureLimit,
+  listUsers,
+  normalizeEmail,
   redeemLoginCode,
   revokeSession,
   SESSION_LIFETIME_SECONDS,
+  signInWithGoogle,
+  SourceLimit,
   type User,
 } from "@/lib/server/auth";
-import { openDatabase } from "@/lib/server/database";
+import { MIGRATIONS, openDatabase } from "@/lib/server/database";
 
 const NOW: Date = new Date("2026-12-23T12:00:00.000Z");
 const MINUTE: number = 60 * 1000;
@@ -136,16 +141,16 @@ describe("sessions", () => {
   });
 });
 
-describe("LoginFailureLimit", () => {
-  function fail(limit: LoginFailureLimit, source: string, times: number): void {
+describe("SourceLimit", () => {
+  function fail(limit: SourceLimit, source: string, times: number): void {
     for (let count: number = 0; count < times; count += 1) {
       expect(limit.isBlocked(source, 0)).toBe(false);
-      limit.recordFailure(source, 0);
+      limit.record(source, 0);
     }
   }
 
   it("blocks one source after 10 failures, not the others, and recovers after ten minutes", () => {
-    const limit = new LoginFailureLimit();
+    const limit = new SourceLimit(10, 300, 10 * MINUTE);
     fail(limit, "a", 10);
     expect(limit.isBlocked("a", 10 * MINUTE - 1)).toBe(true);
     expect(limit.isBlocked("b", 10 * MINUTE - 1)).toBe(false);
@@ -153,10 +158,100 @@ describe("LoginFailureLimit", () => {
   });
 
   it("still stops guessing spread over many sources", () => {
-    const limit = new LoginFailureLimit();
+    const limit = new SourceLimit(10, 300, 10 * MINUTE);
     for (let source: number = 0; source < 30; source += 1) {
       fail(limit, String(source), 10);
     }
     expect(limit.isBlocked("new", 0)).toBe(true);
+  });
+});
+
+describe("email accounts", () => {
+  function signInByEmail(email: string, now: Date = NOW): User | undefined {
+    return redeemLoginCode(database, issueEmailCode(database, email, now) ?? "", now)?.user;
+  }
+
+  it.each([
+    [" Name@Example.COM ", "name@example.com"],
+    ["a.b+meal@gmail.com", "ab@gmail.com"],
+    ["A.B@googlemail.com", "ab@gmail.com"],
+    ["a.b+meal@example.com", "a.b+meal@example.com"],
+    ["+x@gmail.com", undefined],
+    ["name@example", undefined],
+    ["name@exa mple.com", undefined],
+    ["n\u0430me@example.com", undefined],
+    ["a@b.com,c@d.com", undefined],
+    ["a@b.com\nBcc: c@d.com", undefined],
+    ["<a@b.com>", undefined],
+  ])("normalizes %j to %j", (typed, expected) => {
+    expect(normalizeEmail(typed)).toBe(expected);
+  });
+
+  it("creates the account only when the code comes back, and then keeps it", () => {
+    const code = issueEmailCode(database, "new@example.com", NOW);
+    expect(listUsers(database)).toHaveLength(2);
+    const user = redeemLoginCode(database, code ?? "", NOW)?.user;
+    expect(user?.display_name).toBe("new");
+    expect(signInByEmail("new@example.com")).toEqual(user);
+    expect(signInByEmail("other@example.com")?.id).not.toBe(user?.id);
+    expect(listUsers(database)).toHaveLength(4);
+  });
+
+  it("limits emails per address and per day, and starts again the next UTC day", () => {
+    const sent = (email: string, now: Date = NOW) => issueEmailCode(database, email, now) !== undefined;
+    expect(Array.from({ length: 6 }, () => sent("a@example.com"))).toEqual([
+      true, true, true, true, true, false,
+    ]);
+    const others = Array.from({ length: 46 }, (_, index) => sent(`user${index}@example.com`));
+    expect(others.filter(Boolean)).toHaveLength(45);
+    expect(issueLoginCode(database, alice.id, NOW).code).toHaveLength(8);
+    expect(sent("b@example.com", new Date("2026-12-23T23:59:59.999Z"))).toBe(false);
+    expect(sent("a@example.com", new Date("2026-12-24T00:00:00.000Z"))).toBe(true);
+  });
+
+  it("opens the same account by Google and by code, whichever comes first", () => {
+    const byCode = signInByEmail("same@gmail.com");
+    const byGoogle = signInWithGoogle(database, { subject: "g1", email: "same@gmail.com" }, NOW);
+    expect(byGoogle?.user).toEqual(byCode);
+    expect(findSessionUser(database, byGoogle?.token, NOW)).toEqual(byCode);
+
+    const first = signInWithGoogle(database, { subject: "g2", email: "two@gmail.com" }, NOW);
+    expect(signInByEmail("two@gmail.com")).toEqual(first?.user);
+  });
+
+  it("follows Google's identifier when the address changes, and refuses unvouched addresses", () => {
+    const first = signInWithGoogle(database, { subject: "g1", email: "old@gmail.com" }, NOW);
+    for (const email of ["new@gmail.com", undefined]) {
+      expect(signInWithGoogle(database, { subject: "g1", email }, NOW)?.user).toEqual(first?.user);
+    }
+    expect(signInWithGoogle(database, { subject: "g2", email: undefined }, NOW)).toBeUndefined();
+    expect(listUsers(database)).toHaveLength(3);
+  });
+
+  it("deletes one account with everything it owns", () => {
+    const token: string = signIn(alice);
+    issueLoginCode(database, alice.id, NOW);
+    const addMeal = database.prepare(
+      "INSERT INTO meals VALUES (?, 'm', 'now', 'text', 'raw', '{\"nutrition\":{\"items\":[1]}}', 1, 'now', 'now')",
+    );
+    addMeal.run(alice.id);
+    addMeal.run(bob.id);
+    expect(deleteUser(database, alice.id)).toBe(true);
+    expect(deleteUser(database, alice.id)).toBe(false);
+    expect(findSessionUser(database, token, NOW)).toBeUndefined();
+    expect(database.prepare("SELECT owner_id FROM meals").all()).toEqual([{ owner_id: bob.id }]);
+    expect(listUsers(database).map((user) => user.id)).toEqual([bob.id]);
+  });
+
+  it("upgrades a running database without losing users, sessions or meals", () => {
+    const old = openDatabase(":memory:", MIGRATIONS.slice(0, 2));
+    old.exec("INSERT INTO users VALUES ('u', 'kept', 'now')");
+    old.exec("INSERT INTO sessions VALUES ('s', 'u', 'hash', 'now', 'later', NULL)");
+    old.exec("BEGIN");
+    old.exec(MIGRATIONS[2]);
+    old.exec("COMMIT");
+    expect(listUsers(old)).toEqual([{ id: "u", display_name: "kept", email: null }]);
+    expect(listSessions(old, "u")).toHaveLength(1);
+    old.close();
   });
 });

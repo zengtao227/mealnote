@@ -15,7 +15,8 @@ export type LocalPersistenceErrorCode =
   | "read-failed"
   | "write-failed"
   | "invalid-data"
-  | "unsupported-version";
+  | "unsupported-version"
+  | "conflict";
 
 export class LocalPersistenceError extends Error {
   readonly code: LocalPersistenceErrorCode;
@@ -249,6 +250,44 @@ export function writeSavedMeals(
     mealsKeyForProfile(profileName),
     JSON.stringify(envelope.data),
   );
+}
+
+/** Re-reads storage before writing, so changes made in another tab are neither lost nor undone. */
+export function saveMeal(
+  storage: LocalStorageLike,
+  profileName: string,
+  meal: SavedMeal,
+  mode: "create" | "update",
+): SavedMeal[] {
+  const currentMeals: SavedMeal[] = readSavedMeals(storage, profileName);
+  const exists: boolean = currentMeals.some((current: SavedMeal) => current.id === meal.id);
+  if (mode === "create" && exists) {
+    throw new LocalPersistenceError("conflict", "这一餐已经保存过，没有重复记录。");
+  }
+  if (mode === "update" && !exists) {
+    throw new LocalPersistenceError(
+      "conflict",
+      "这一餐已在别的页面删除，所以没有更新。要重新记下它，请再点一次保存。",
+    );
+  }
+  const nextMeals: SavedMeal[] =
+    mode === "create"
+      ? [meal, ...currentMeals]
+      : currentMeals.map((current: SavedMeal) => (current.id === meal.id ? meal : current));
+  writeSavedMeals(storage, profileName, nextMeals);
+  return nextMeals;
+}
+
+export function removeMeal(
+  storage: LocalStorageLike,
+  profileName: string,
+  mealId: string,
+): SavedMeal[] {
+  const nextMeals: SavedMeal[] = readSavedMeals(storage, profileName).filter(
+    (meal: SavedMeal) => meal.id !== mealId,
+  );
+  writeSavedMeals(storage, profileName, nextMeals);
+  return nextMeals;
 }
 
 export function localPersistenceErrorMessage(error: unknown): string {

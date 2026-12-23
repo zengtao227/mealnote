@@ -5,7 +5,11 @@ import {
   type AnalysisRequest,
   type MealAnalysis,
 } from "@/lib/ai/meal-analysis-schema";
-import { analyzeWithHeuristics } from "@/lib/ai/heuristic-provider";
+import {
+  analyzeWithHeuristics,
+  findUnmatchedSegments,
+  NoFoodRecognizedError,
+} from "@/lib/ai/heuristic-provider";
 import { analyzeWithOpenAI } from "@/lib/ai/openai-provider";
 import { readJsonBody, RequestBodyError } from "@/lib/http/read-json-body";
 import {
@@ -36,6 +40,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         const analysis: MealAnalysis = analyzeWithHeuristics(input);
         return NextResponse.json({
           analysis,
+          unmatched_segments: findUnmatchedSegments(input.text),
           provider: "heuristic-fallback",
           warning: "AI 服务暂不可用，已改用本地文字识别；照片内容未参与判断。",
         });
@@ -51,6 +56,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const analysis: MealAnalysis = analyzeWithHeuristics(input);
     return NextResponse.json({
       analysis,
+      unmatched_segments: findUnmatchedSegments(input.text),
       provider: "heuristic-demo",
       warning: input.image_data_url ? "当前未配置 AI，照片仅作预览，识别来自文字描述。" : undefined,
     });
@@ -59,6 +65,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json(
         { error: (error.issues[0]?.message ?? "输入结构不正确。").trim() },
         { status: 400 },
+      );
+    }
+    if (error instanceof NoFoodRecognizedError) {
+      return NextResponse.json(
+        { error: error.message, code: "no-food-recognized" },
+        { status: 422 },
       );
     }
     if (error instanceof RequestBodyError || error instanceof ImageValidationError) {

@@ -40,28 +40,49 @@ import {
   type NutritionInputItem,
 } from "@/lib/nutrition/review";
 import {
+  calculationBlocker,
+  createReviewDraftItem,
+  editGramsText,
+  parseGramsText,
+  type ReviewDraftItem,
+} from "@/lib/nutrition/review-draft";
+import {
   searchFoodProfiles,
   type FoodProfileSearchResult,
 } from "@/lib/nutrition/food-database";
 import {
+  LocalPersistenceError,
   localPersistenceErrorMessage,
   readLocalProfileName,
   readSavedMeals,
   removeLocalProfileName,
+  removeMeal,
+  saveMeal,
   writeLocalProfileName,
-  writeSavedMeals,
   type SavedMeal,
 } from "@/lib/storage/local-meal-storage";
 
 type WorkbenchStage = "input" | "confirm" | "result";
 type InputMode = "text" | "voice" | "image";
-type ReviewedMealAnalysis = Omit<MealAnalysis, "items"> & { items: NutritionInputItem[] };
+type ReviewedMealAnalysis = Pick<MealAnalysis, "uncertainty_note"> & {
+  items: ReviewDraftItem[];
+  unmatchedSegments: string[];
+};
+
+/** Identity of the meal being recorded; kept while editing so saving again updates it. */
+interface MealDraft {
+  id: string;
+  created_at: string;
+  saved: boolean;
+}
 
 interface AnalysisApiResponse {
   analysis?: MealAnalysis;
+  unmatched_segments?: string[];
   provider?: string;
   warning?: string;
   error?: string;
+  code?: string;
 }
 
 interface NutritionApiResponse {
@@ -121,6 +142,10 @@ function formatProvider(provider: string | undefined): string {
   return provider ? labels[provider] ?? provider : "结构化识别";
 }
 
+function createMealDraft(): MealDraft {
+  return { id: crypto.randomUUID(), created_at: new Date().toISOString(), saved: false };
+}
+
 function formatEditedFields(fields: EditableNutritionField[]): string {
   return fields.map((field: EditableNutritionField) => EDITED_FIELD_LABELS[field]).join("、");
 }
@@ -167,7 +192,10 @@ export function MealWorkbench() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
+  const [mealDraft, setMealDraft] = useState<MealDraft | undefined>();
   const [justSaved, setJustSaved] = useState<boolean>(false);
+  const [pendingRemovalId, setPendingRemovalId] = useState<string | undefined>();
+  const [historyError, setHistoryError] = useState<string | undefined>();
   const [catalogSearchOpen, setCatalogSearchOpen] = useState<boolean>(false);
   const [catalogQuery, setCatalogQuery] = useState<string>("");
   const [catalogAddedFoodName, setCatalogAddedFoodName] = useState<string | undefined>();
@@ -220,14 +248,7 @@ export function MealWorkbench() {
     [todayMeals],
   );
 
-  const pendingConfirmationCount: number = useMemo(
-    () =>
-      analysis?.items.filter(
-        (item: NutritionInputItem) =>
-          item.needs_confirmation && !item.confirmation_acknowledged,
-      ).length ?? 0,
-    [analysis],
-  );
+  const blocker: string | undefined = calculationBlocker(analysis?.items ?? []);
 
   const catalogResults: FoodProfileSearchResult[] = useMemo(
     () => searchFoodProfiles(catalogQuery),
@@ -301,6 +322,8 @@ export function MealWorkbench() {
     setProfileName(null);
     setLoginName("");
     setSavedMeals([]);
+    setPendingRemovalId(undefined);
+    setHistoryError(undefined);
     resetMeal();
   }
 
@@ -318,6 +341,7 @@ export function MealWorkbench() {
     setProvider(undefined);
     setWarning(undefined);
     setError(undefined);
+    setMealDraft(undefined);
     setJustSaved(false);
     setIsLoading(false);
     setIsListening(false);
@@ -454,19 +478,24 @@ export function MealWorkbench() {
       if (!analysisGuardRef.current.isCurrent(requestToken)) {
         return;
       }
-      if (!response.ok || !body.analysis) {
+      const nothingRecognized: boolean = body.code === "no-food-recognized";
+      if (!nothingRecognized && (!response.ok || !body.analysis)) {
         throw new Error(body.error ?? "没有得到可确认的识别结果。 ");
       }
       setAnalysis({
-        ...body.analysis,
-        items: body.analysis.items.map(createNutritionInputItem),
+        uncertainty_note: body.analysis?.uncertainty_note ?? body.error ?? "",
+        items: (body.analysis?.items ?? []).map((item) =>
+          createReviewDraftItem(createNutritionInputItem(item)),
+        ),
+        unmatchedSegments: body.unmatched_segments ?? [],
       });
+      setMealDraft(createMealDraft());
       setNutrition(undefined);
       setJustSaved(false);
       setProvider(body.provider);
       setWarning(body.warning);
       setStage("confirm");
-      setCatalogSearchOpen(false);
+      setCatalogSearchOpen(nothingRecognized);
       setCatalogQuery("");
       setCatalogAddedFoodName(undefined);
     } catch (caughtError: unknown) {
@@ -489,8 +518,26 @@ export function MealWorkbench() {
       }
       return {
         ...currentAnalysis,
-        items: currentAnalysis.items.map((item: NutritionInputItem, itemIndex: number) =>
-          itemIndex === index ? applyNutritionItemEdit(item, updates) : item,
+        items: currentAnalysis.items.map((draft: ReviewDraftItem, itemIndex: number) =>
+          itemIndex === index
+            ? { ...draft, input: applyNutritionItemEdit(draft.input, updates) }
+            : draft,
+        ),
+      };
+    });
+    setError(undefined);
+  }
+
+  function updateGrams(index: number, gramsText: string): void {
+    invalidateCalculation();
+    setAnalysis((currentAnalysis: ReviewedMealAnalysis | undefined) => {
+      if (!currentAnalysis) {
+        return currentAnalysis;
+      }
+      return {
+        ...currentAnalysis,
+        items: currentAnalysis.items.map((draft: ReviewDraftItem, itemIndex: number) =>
+          itemIndex === index ? editGramsText(draft, gramsText) : draft,
         ),
       };
     });
@@ -505,8 +552,10 @@ export function MealWorkbench() {
       }
       return {
         ...currentAnalysis,
-        items: currentAnalysis.items.map((item: NutritionInputItem, itemIndex: number) =>
-          itemIndex === index ? acknowledgeNutritionItem(item) : item,
+        items: currentAnalysis.items.map((draft: ReviewDraftItem, itemIndex: number) =>
+          itemIndex === index
+            ? { ...draft, input: acknowledgeNutritionItem(draft.input) }
+            : draft,
         ),
       };
     });
@@ -514,13 +563,10 @@ export function MealWorkbench() {
   }
 
   function removeItem(index: number): void {
-    if (!analysis || analysis.items.length === 1) {
-      setError("一餐至少保留一个食物。 ");
-      return;
-    }
+    const removedItem: NutritionInputItem | undefined = analysis?.items[index]?.input;
     if (
-      analysis.items[index]?.review_origin === "user-added" &&
-      analysis.items[index]?.food_name === catalogAddedFoodName
+      removedItem?.review_origin === "user-added" &&
+      removedItem.food_name === catalogAddedFoodName
     ) {
       setCatalogAddedFoodName(undefined);
     }
@@ -531,7 +577,7 @@ export function MealWorkbench() {
       }
       return {
         ...currentAnalysis,
-        items: currentAnalysis.items.filter((_: NutritionInputItem, itemIndex: number) => itemIndex !== index),
+        items: currentAnalysis.items.filter((_: ReviewDraftItem, itemIndex: number) => itemIndex !== index),
       };
     });
     setError(undefined);
@@ -576,7 +622,7 @@ export function MealWorkbench() {
       }
       return {
         ...currentAnalysis,
-        items: [...currentAnalysis.items, addedItem],
+        items: [...currentAnalysis.items, createReviewDraftItem(addedItem)],
       };
     });
     setCatalogSearchOpen(false);
@@ -598,8 +644,8 @@ export function MealWorkbench() {
     if (!analysis) {
       return;
     }
-    if (pendingConfirmationCount > 0) {
-      setError(`还有 ${pendingConfirmationCount} 项需要明确确认后才能计算营养。`);
+    if (blocker) {
+      setError(`${blocker}，才能计算营养。`);
       return;
     }
 
@@ -612,7 +658,9 @@ export function MealWorkbench() {
       const response: Response = await fetch("/api/nutrition/calculate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: analysis.items }),
+        body: JSON.stringify({
+          items: analysis.items.map((draft: ReviewDraftItem) => draft.input),
+        }),
         signal: requestToken.signal,
       });
       const body: NutritionApiResponse = (await response.json()) as NutritionApiResponse;
@@ -636,26 +684,62 @@ export function MealWorkbench() {
     }
   }
 
-  function saveMeal(): void {
-    if (!nutrition || justSaved || !profileName) {
+  function saveCurrentMeal(): void {
+    if (!nutrition || !mealDraft || justSaved || !profileName) {
       return;
     }
     const savedMeal: SavedMeal = {
-      id: crypto.randomUUID(),
-      created_at: new Date().toISOString(),
+      id: mealDraft.id,
+      created_at: mealDraft.created_at,
       input_text: mealText,
       nutrition,
     };
     try {
-      const currentStoredMeals: SavedMeal[] = readSavedMeals(window.localStorage, profileName);
-      const nextMeals: SavedMeal[] = [savedMeal, ...currentStoredMeals];
-      writeSavedMeals(window.localStorage, profileName, nextMeals);
-      setSavedMeals(nextMeals);
+      setSavedMeals(
+        saveMeal(
+          window.localStorage,
+          profileName,
+          savedMeal,
+          mealDraft.saved ? "update" : "create",
+        ),
+      );
+      setMealDraft({ ...mealDraft, saved: true });
       setJustSaved(true);
       setError(undefined);
     } catch (storageError: unknown) {
       setJustSaved(false);
       setError(localPersistenceErrorMessage(storageError));
+      if (
+        mealDraft.saved &&
+        storageError instanceof LocalPersistenceError &&
+        storageError.code === "conflict"
+      ) {
+        // Removed in another tab: only a further explicit save may record it, as a new meal.
+        setMealDraft({ ...mealDraft, id: crypto.randomUUID(), saved: false });
+        setSavedMeals((meals: SavedMeal[]) =>
+          meals.filter((meal: SavedMeal) => meal.id !== mealDraft.id),
+        );
+      }
+    }
+  }
+
+  function removeSavedMeal(mealId: string): void {
+    if (!profileName) {
+      return;
+    }
+    try {
+      setSavedMeals(removeMeal(window.localStorage, profileName, mealId));
+      setPendingRemovalId(undefined);
+      setHistoryError(undefined);
+      if (mealDraft?.saved && mealDraft.id === mealId) {
+        resetMeal();
+      }
+    } catch (storageError: unknown) {
+      setHistoryError(
+        storageError instanceof LocalPersistenceError && storageError.code === "write-failed"
+          ? "删除失败，这一餐仍然保留。请检查浏览器存储权限后重试。"
+          : localPersistenceErrorMessage(storageError),
+      );
     }
   }
 
@@ -676,7 +760,7 @@ export function MealWorkbench() {
           </div>
         </div>
         <p className="helper-copy">
-          这里不是正式账号系统。昵称仅用于本机演示，不会发送到服务器；生产版将接入 Supabase Auth。
+          这里不是正式账号系统。昵称仅用于本机演示，不会发送到服务器；正式版会使用真正的账号登录。
         </p>
         <form className="login-form" onSubmit={signIn}>
           <label htmlFor="demo-name">怎么称呼你</label>
@@ -717,6 +801,34 @@ export function MealWorkbench() {
           <LogOut size={19} />
         </button>
       </section>
+
+      {todayMeals.length > 0 ? (
+        <details className="today-meals">
+          <summary>查看今天的 {todayMeals.length} 餐</summary>
+          {historyError ? <InlineMessage tone="error" message={historyError} /> : null}
+          <ul>
+            {todayMeals.map((meal: SavedMeal) => (
+              <li key={meal.id}>
+                <div>
+                  <strong>{meal.nutrition.items.map((item) => item.matched_profile_name).join("、")}</strong>
+                  <span>
+                    {new Date(meal.created_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                    {" · 约 "}{meal.nutrition.totals.kcal} kcal
+                  </span>
+                </div>
+                {pendingRemovalId === meal.id ? (
+                  <div className="removal-confirm" role="group" aria-label="确认删除这一餐">
+                    <button className="text-button danger" type="button" onClick={() => removeSavedMeal(meal.id)}>确认删除</button>
+                    <button className="text-button" type="button" onClick={() => setPendingRemovalId(undefined)}>取消</button>
+                  </div>
+                ) : (
+                  <button className="text-button danger" type="button" onClick={() => setPendingRemovalId(meal.id)}>删除</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       <section className="workbench" aria-labelledby="workbench-title">
         <ol className="progress-rail" aria-label="记录步骤">
@@ -805,14 +917,26 @@ export function MealWorkbench() {
             <div className="section-heading split-heading">
               <div>
                 <p className="step-kicker">{formatProvider(provider)}</p>
-                <h2 id="workbench-title">确认份量和用油</h2>
+                <h2 id="workbench-title">{analysis.items.length > 0 ? "确认份量和用油" : "手动添加食物"}</h2>
               </div>
               <button className="text-button" type="button" onClick={returnToInput}>返回修改</button>
             </div>
             <p className="uncertainty-copy">{analysis.uncertainty_note}</p>
+            {mealText.trim() ? (
+              <div className="source-text">
+                <span>你的原话</span>
+                <p>{mealText}</p>
+              </div>
+            ) : null}
             {warning ? <InlineMessage tone="warning" message={warning} /> : null}
+            {analysis.unmatchedSegments.length > 0 ? (
+              <InlineMessage
+                tone="warning"
+                message={`以下原话未匹配到食物，请核对：${analysis.unmatchedSegments.join("；")}`}
+              />
+            ) : null}
             <div className="food-list">
-              {analysis.items.map((item: NutritionInputItem, index: number) => (
+              {analysis.items.map(({ input: item, gramsText }: ReviewDraftItem, index: number) => (
                 <article className="food-item" key={`${item.food_name}-${index}`}>
                   <div className="food-item-title">
                     <span>{index + 1}</span>
@@ -836,9 +960,12 @@ export function MealWorkbench() {
                           inputMode="decimal"
                           min={1}
                           max={5000}
-                          value={item.estimated_grams}
+                          step="any"
+                          value={gramsText}
+                          aria-invalid={parseGramsText(gramsText) === undefined}
+                          aria-describedby={parseGramsText(gramsText) === undefined ? `grams-error-${index}` : undefined}
                           onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                            updateItem(index, { estimated_grams: Math.max(1, Number(event.target.value)) })
+                            updateGrams(index, event.target.value)
                           }
                         />
                         <span>克</span>
@@ -856,6 +983,9 @@ export function MealWorkbench() {
                       </select>
                     </label>
                   </div>
+                  {parseGramsText(gramsText) === undefined ? (
+                    <p className="field-error" id={`grams-error-${index}`}>请填写 1–5000 之间的克数。</p>
+                  ) : null}
                   {item.assumptions.length > 0 ? (
                     <p className="assumption"><AlertCircle size={15} />{item.assumptions.join("；")}</p>
                   ) : null}
@@ -883,7 +1013,12 @@ export function MealWorkbench() {
                             ? "请检查食物和起始份量，并明确确认后再计算。"
                             : "识别认为这一项存在关键不确定性；必须明确确认后才能计算。"}
                         />
-                        <button className="text-button" type="button" onClick={() => acknowledgeItem(index)}>
+                        <button
+                          className="text-button"
+                          type="button"
+                          onClick={() => acknowledgeItem(index)}
+                          disabled={parseGramsText(gramsText) === undefined}
+                        >
                           明确确认此项
                         </button>
                       </>
@@ -972,14 +1107,10 @@ export function MealWorkbench() {
               className="primary-button full-width"
               type="button"
               onClick={calculate}
-              disabled={isLoading || pendingConfirmationCount > 0}
+              disabled={isLoading || blocker !== undefined}
             >
               <Check size={19} />
-              {isLoading
-                ? "正在计算…"
-                : pendingConfirmationCount > 0
-                  ? `还有 ${pendingConfirmationCount} 项待明确确认`
-                  : "确认并计算营养"}
+              {isLoading ? "正在计算…" : blocker ?? "确认并计算营养"}
               <ChevronRight size={19} />
             </button>
           </div>
@@ -1025,8 +1156,8 @@ export function MealWorkbench() {
             {error ? <InlineMessage tone="error" message={error} /> : null}
             {justSaved ? <InlineMessage tone="success" message="已经保存到今天的汇总。" /> : null}
             <div className="result-actions">
-              <button className="primary-button" type="button" onClick={saveMeal} disabled={justSaved}>
-                <Save size={19} />{justSaved ? "已保存" : "保存到今天"}
+              <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={justSaved}>
+                <Save size={19} />{justSaved ? "已保存" : mealDraft?.saved ? "更新这一餐" : "保存到今天"}
               </button>
               <button className="secondary-button" type="button" onClick={resetMeal}>
                 <Plus size={19} />记下一餐

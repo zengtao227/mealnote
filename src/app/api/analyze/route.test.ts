@@ -144,6 +144,59 @@ describe("POST /api/analyze provider boundary", () => {
     expect(body.analysis?.items[0]?.food_name).toBe("米饭");
   });
 
+  it.each([
+    ["the local demo", undefined],
+    ["the fallback after a provider failure", "test-api-key"],
+  ])("reports zero recognized foods with a stable code in %s", async (_label, apiKey) => {
+    if (apiKey) {
+      process.env.OPENAI_API_KEY = apiKey;
+      const fetchMock: Mock<typeof fetch> = vi.fn<typeof fetch>();
+      fetchMock.mockRejectedValue(new Error("upstream down"));
+      vi.stubGlobal("fetch", fetchMock);
+    } else {
+      delete process.env.OPENAI_API_KEY;
+    }
+
+    const response: Response = await POST(
+      analyzeRequest(JSON.stringify({ text: "一个馒头", source: "text" })),
+    );
+    const body = (await response.json()) as { error?: string; code?: string; analysis?: unknown };
+
+    expect(response.status).toBe(422);
+    expect(body.code).toBe("no-food-recognized");
+    expect(body.error).toContain("手动添加");
+    expect(body.analysis).toBeUndefined();
+  });
+
+  it("does not give the manual-add code to an image-only request without a provider", async () => {
+    delete process.env.OPENAI_API_KEY;
+    const response: Response = await POST(
+      analyzeRequest(
+        JSON.stringify({
+          text: "",
+          source: "image",
+          image_data_url: dataUrl("png", fixture("valid.png")),
+        }),
+      ),
+    );
+    expect(response.status).toBe(422);
+    expect(await response.json()).not.toHaveProperty("code");
+  });
+
+  it("reports unmatched text beside the analysis without changing the analysis schema", async () => {
+    delete process.env.OPENAI_API_KEY;
+    const response: Response = await POST(
+      analyzeRequest(JSON.stringify({ text: "半碗米饭，一个馒头", source: "text" })),
+    );
+    const body = (await response.json()) as {
+      analysis?: MealAnalysis;
+      unmatched_segments?: string[];
+    };
+    expect(body.unmatched_segments).toEqual(["一个馒头"]);
+    expect(body.analysis?.items.map((item) => item.food_name)).toEqual(["米饭"]);
+    expect(body.analysis).not.toHaveProperty("unmatched_segments");
+  });
+
   it("fails safely when image-only OpenAI analysis is unavailable", async () => {
     process.env.OPENAI_API_KEY = "test-api-key";
     const fetchMock: Mock<typeof fetch> = vi.fn<typeof fetch>();

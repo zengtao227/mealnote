@@ -1,8 +1,8 @@
 # MealNote 开发计划
 
 **目标：** 先把当前可运行 demo 的安全、数据正确性和审计边界闭合，再接入真实账号、云端持久化和真实 AI。
-**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；现场数据尚未采集，S4/S5 尚未开始。
-**最后复核：** 2026-08-31
+**当前阶段：** S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 已合并；五人试用由 owner 于 2026-12-23 豁免（未执行，不是通过）；S4 规划待独立审查，S4/S5 尚未写代码。
+**最后复核：** 2026-12-23
 **工作方式：** 垂直切片、每步可运行、每个不确定性都保留回退；不为了“生产感”提前引入复杂基础设施。
 
 ## 1. 交付原则
@@ -264,7 +264,7 @@ Local persistence accepts the previous raw `SavedMeal[]` format only after stric
 - [ ] 招募并完成 5 名参与者 × 6 个固定任务；真实 result JSON 只留本地且不得提交；
 - [ ] 运行汇总并据真实结果决定 `NO_GO` / `READY_FOR_S4_WITH_FINDINGS` / `READY_FOR_S4`。
 
-**边界：** 工具包不修改生产 UI、不加遥测、不联网传输研究数据，也不生成任何虚构参与者结果。在五个真实 session 完成前，S4 gate 保持未通过。
+**边界：** 工具包不修改生产 UI、不加遥测、不联网传输研究数据，也不生成任何虚构参与者结果。在五个真实 session 完成前，S4 gate 保持未通过。**2026-12-23：owner 豁免此门（WAIVED），直接进入 S4；真人完成率和 10 秒目标仍未验证。**
 
 **结果解释边界：** F01–F05 验证 8-profile catalog 内的 supported flow，F06 验证 unsupported-food guardrail。即使结果为 `READY_FOR_S4`，也不能据此声称 corpus-wide food resolution 已解决；当前 synthetic baseline 仍有 38/90（42%）analysis failures，specific-identity catalog coverage 为 58/111（52.3%）。
 
@@ -281,6 +281,8 @@ Local persistence accepts the previous raw `SavedMeal[]` format only after stric
 **边界：** PR #15 是 proposal D 的 6/7 contract baseline，不是完整 D、真实模型质量评估或 S5。它没有修改生产 runtime，merge commit 为 `0258a7a221ce7e5f34958648818ca493560f02eb`。
 
 ### S4 — Supabase Auth + PostgreSQL adapter
+
+详细规划：[`docs/proposals/S4-auth-and-database.md`](proposals/S4-auth-and-database.md)（待独立审查）。
 
 只有 S1/S2/S3 的边界完成后开始真实账号接入与用户历史迁移；数据库 owner integrity 已是前置基础，不应在 S4 重新设计。
 
@@ -342,7 +344,7 @@ npm run build
 
 ## 8. 下一步
 
-S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。当前唯一下一门是 S3.5-E 形成性真人测试：固定同一个 exact commit，完成 5 人 × 6 个固定任务。没有真实 fieldwork 数据时不得把 gate 标为 PASS；完成并处理 hard-gate findings 后才进入 S4 Auth。
+S0–S3、S3.5-A/B/C/D、形成性真人测试工具包与 OpenAI provider contract baseline 均已合并。S3.5-E 形成性真人测试由 owner 于 2026-12-23 豁免，没有执行，不得标为 PASS。下一步是独立审查 [S4 规划](proposals/S4-auth-and-database.md)，处理审查意见后按 S4-A → S4-E 分片开发。
 
 `source_evidence` 与 provider contract 的 evidence-mismatch case 仍是必须完成的真实模型信任门，但不阻塞 S4；它们必须在 S5 配置真实 key 前完成。PR #15 已覆盖其余现有 provider contract，但没有运行真实模型。
 

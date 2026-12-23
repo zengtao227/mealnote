@@ -1,0 +1,76 @@
+import { NextResponse } from "next/server";
+import { findSessionUser, SESSION_LIFETIME_SECONDS, type User } from "@/lib/server/auth";
+import type { ServerConfig } from "@/lib/server/config";
+import { serverConfig, sharedDatabase } from "@/lib/server/runtime";
+
+const SESSION_COOKIE: string = "__Host-mealnote_session";
+const COOKIE_ATTRIBUTES: string = "Path=/; HttpOnly; Secure; SameSite=Lax";
+
+export type CloudConfig = Extract<ServerConfig, { mode: "cloud" }>;
+
+/** For every response that depends on who is asking. */
+export function privateJson(body: unknown, status: number = 200): NextResponse {
+  return NextResponse.json(body, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+export function sessionToken(request: Request): string | undefined {
+  const prefix: string = `${SESSION_COOKIE}=`;
+  return request.headers
+    .get("cookie")
+    ?.split(";")
+    .map((part: string) => part.trim())
+    .find((part: string) => part.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+
+export function setSessionCookie(response: NextResponse, token: string): void {
+  response.headers.append(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_LIFETIME_SECONDS}; ${COOKIE_ATTRIBUTES}`,
+  );
+}
+
+export function clearSessionCookie(response: NextResponse): void {
+  response.headers.append("Set-Cookie", `${SESSION_COOKIE}=; Max-Age=0; ${COOKIE_ATTRIBUTES}`);
+}
+
+/**
+ * Compares with the configured site address only. Host and X-Forwarded-* come from the client and
+ * must not decide what "same site" means. A missing or "null" Origin is refused.
+ */
+export function rejectCrossSite(request: Request, config: CloudConfig): NextResponse | undefined {
+  return request.headers.get("origin") === config.origin
+    ? undefined
+    : privateJson({ error: "请求来源不正确。", code: "wrong-origin" }, 403);
+}
+
+export function requireUser(request: Request, config: CloudConfig): User | NextResponse {
+  return (
+    findSessionUser(sharedDatabase(config.databasePath), sessionToken(request)) ??
+    privateJson({ error: "登录已失效，请重新登录。", code: "signed-out" }, 401)
+  );
+}
+
+export interface WriteAccess {
+  mode: ServerConfig["mode"];
+  denied?: NextResponse;
+}
+
+/** Gate for POST routes that exist in both modes. The demo has no accounts and stays open. */
+export function checkWriteAccess(request: Request): WriteAccess {
+  const config: ServerConfig = serverConfig();
+  if (config.mode === "demo") {
+    return { mode: config.mode };
+  }
+  const crossSite: NextResponse | undefined = rejectCrossSite(request, config);
+  if (crossSite) {
+    return { mode: config.mode, denied: crossSite };
+  }
+  const user: User | NextResponse = requireUser(request, config);
+  return user instanceof NextResponse
+    ? { mode: config.mode, denied: user }
+    : { mode: config.mode };
+}

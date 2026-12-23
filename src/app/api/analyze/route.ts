@@ -16,14 +16,22 @@ import {
   ImageValidationError,
   validateImageDataUrl,
 } from "@/lib/http/validate-image-data-url";
+import { checkWriteAccess } from "@/lib/server/request-access";
 
 const MAX_REQUEST_BYTES: number = 7_200_000;
 const MAX_IMAGE_BYTES: number = 5 * 1024 * 1024;
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
+    const access = checkWriteAccess(request);
+    if (access.denied) {
+      return access.denied;
+    }
     const rawBody: unknown = await readJsonBody(request, MAX_REQUEST_BYTES);
     const input: AnalysisRequest = analysisRequestSchema.parse(rawBody);
+    if (access.mode === "cloud" && input.image_data_url !== undefined) {
+      return NextResponse.json({ error: "目前只支持文字描述，还不能上传照片。" }, { status: 422 });
+    }
     await validateImageDataUrl(input.image_data_url, MAX_IMAGE_BYTES);
 
     if (process.env.OPENAI_API_KEY) {

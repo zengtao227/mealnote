@@ -427,7 +427,8 @@ summary:focus-visible {
 
 .input-mode-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 8px;
   margin-bottom: 20px;
 }

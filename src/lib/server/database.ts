@@ -26,6 +26,23 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX meals_owner_eaten_at ON meals (owner_id, eaten_at);
   `,
+  `
+  CREATE TABLE login_codes (
+    code_hash TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id),
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  ) STRICT;
+
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT
+  ) STRICT;
+  `,
 ];
 
 export function transaction<T>(database: DatabaseSync, run: () => T): T {

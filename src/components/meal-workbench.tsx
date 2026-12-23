@@ -27,6 +27,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { AccountSignIn, type AccountUser } from "@/components/account-sign-in";
 import type { InputSource, MealAnalysis, OilLevel } from "@/lib/ai/meal-analysis-schema";
 import type { NutritionResult } from "@/lib/nutrition/engine";
 import { RequestRevisionGuard, type RequestRevisionToken } from "@/lib/nutrition/request-guard";
@@ -88,6 +89,7 @@ interface AnalysisApiResponse {
 interface NutritionApiResponse {
   nutrition?: NutritionResult;
   error?: string;
+  code?: string;
 }
 
 interface SpeechResultEvent {
@@ -168,7 +170,8 @@ function ReviewEditNote({ item }: { item: NutritionInputItem }): ReactNode {
   );
 }
 
-export function MealWorkbench() {
+export function MealWorkbench({ mode }: { mode: "demo" | "cloud" }) {
+  const draftOwnerIdRef = useRef<string | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addMissingButtonRef = useRef<HTMLButtonElement>(null);
   const catalogSearchInputRef = useRef<HTMLInputElement>(null);
@@ -225,9 +228,32 @@ export function MealWorkbench() {
       }
       setHydrated(true);
     };
+    const loadAccount = async (signal: AbortSignal): Promise<void> => {
+      try {
+        const response: Response = await fetch("/api/auth/session", { signal });
+        const body = (await response.json()) as { user?: AccountUser };
+        if (response.ok && body.user) {
+          draftOwnerIdRef.current = body.user.id;
+          setProfileName(body.user.display_name);
+        } else if (response.status !== 401) {
+          setError("暂时读不到账号信息，请刷新页面重试。");
+        }
+      } catch {
+        if (signal.aborted) {
+          return;
+        }
+        setError("连接不上服务器，请检查网络后刷新页面。");
+      }
+      setHydrated(true);
+    };
+    if (mode === "cloud") {
+      const controller: AbortController = new AbortController();
+      void loadAccount(controller.signal);
+      return (): void => controller.abort();
+    }
     const timeoutId: number = window.setTimeout(loadStoredData, 0);
     return (): void => window.clearTimeout(timeoutId);
-  }, []);
+  }, [mode]);
 
   const todayMeals: SavedMeal[] = useMemo(() => {
     const today: string = new Date().toDateString();
@@ -312,7 +338,45 @@ export function MealWorkbench() {
     }
   }
 
+  function acceptAccount(user: AccountUser): void {
+    // The unsaved meal survives an expired session only for the account that created it.
+    if (draftOwnerIdRef.current !== user.id) {
+      resetMeal();
+    }
+    draftOwnerIdRef.current = user.id;
+    setProfileName(user.display_name);
+    setError(undefined);
+  }
+
+  function handleExpiredSession(code: string | undefined): boolean {
+    if (code !== "signed-out") {
+      return false;
+    }
+    setProfileName(null);
+    setError("登录已失效。用同一账号重新登录后，这一餐还在。");
+    return true;
+  }
+
+  async function signOutAccount(): Promise<void> {
+    try {
+      const response: Response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        throw new Error("logout failed");
+      }
+    } catch {
+      setError("退出失败，你仍处于登录状态。请重试。");
+      return;
+    }
+    draftOwnerIdRef.current = undefined;
+    setProfileName(null);
+    resetMeal();
+  }
+
   function signOut(): void {
+    if (mode === "cloud") {
+      void signOutAccount();
+      return;
+    }
     try {
       removeLocalProfileName(window.localStorage);
     } catch (storageError: unknown) {
@@ -476,6 +540,9 @@ export function MealWorkbench() {
       });
       const body: AnalysisApiResponse = (await response.json()) as AnalysisApiResponse;
       if (!analysisGuardRef.current.isCurrent(requestToken)) {
+        return;
+      }
+      if (handleExpiredSession(body.code)) {
         return;
       }
       const nothingRecognized: boolean = body.code === "no-food-recognized";
@@ -669,6 +736,9 @@ export function MealWorkbench() {
       if (!calculationGuardRef.current.isCurrent(requestToken)) {
         return;
       }
+      if (handleExpiredSession(body.code)) {
+        return;
+      }
       if (!response.ok || !body.nutrition) {
         throw new Error(body.error ?? "没有得到营养计算结果。 ");
       }
@@ -687,7 +757,7 @@ export function MealWorkbench() {
   }
 
   function saveCurrentMeal(): void {
-    if (!nutrition || !mealDraft || justSaved || !profileName) {
+    if (mode !== "demo" || !nutrition || !mealDraft || justSaved || !profileName) {
       return;
     }
     const savedMeal: SavedMeal = {
@@ -746,7 +816,11 @@ export function MealWorkbench() {
   }
 
   if (!hydrated) {
-    return <section className="workbench loading-shell" aria-label="正在载入本地演示" />;
+    return <section className="workbench loading-shell" aria-label="正在载入" />;
+  }
+
+  if (!profileName && mode === "cloud") {
+    return <AccountSignIn notice={error} onSignedIn={acceptAccount} />;
   }
 
   if (!profileName) {
@@ -792,14 +866,14 @@ export function MealWorkbench() {
         <div>
           <p className="step-kicker">今天 · {profileName}</p>
           <h2 id="today-title">{Math.round(todayTotals.kcal)} <small>kcal</small></h2>
-          <p>{todayMeals.length ? `已记 ${todayMeals.length} 餐` : "还没有记录，第一餐从一句话开始"}</p>
+          <p>{mode === "cloud" ? "账号保存还没有开放" : todayMeals.length ? `已记 ${todayMeals.length} 餐` : "还没有记录，第一餐从一句话开始"}</p>
         </div>
         <dl className="macro-row">
           <div><dt>蛋白质</dt><dd>{todayTotals.protein.toFixed(1)}g</dd></div>
           <div><dt>脂肪</dt><dd>{todayTotals.fat.toFixed(1)}g</dd></div>
           <div><dt>碳水</dt><dd>{todayTotals.carbs.toFixed(1)}g</dd></div>
         </dl>
-        <button className="icon-button sign-out" type="button" onClick={signOut} aria-label="退出本地演示">
+        <button className="icon-button sign-out" type="button" onClick={signOut} aria-label={mode === "cloud" ? "退出登录" : "退出本地演示"}>
           <LogOut size={19} />
         </button>
       </section>
@@ -867,9 +941,11 @@ export function MealWorkbench() {
               <button className={inputMode === "voice" ? "selected" : ""} type="button" onClick={startVoiceInput}>
                 <Mic size={18} />{isListening ? "正在听" : "语音"}
               </button>
-              <button className={inputMode === "image" ? "selected" : ""} type="button" onClick={() => fileInputRef.current?.click()}>
-                <Camera size={18} />照片
-              </button>
+              {mode === "demo" ? (
+                <button className={inputMode === "image" ? "selected" : ""} type="button" onClick={() => fileInputRef.current?.click()}>
+                  <Camera size={18} />照片
+                </button>
+              ) : null}
             </div>
 
             <label className="field-label" htmlFor="meal-description">用你平时说话的方式描述</label>
@@ -1158,9 +1234,13 @@ export function MealWorkbench() {
             {error ? <InlineMessage tone="error" message={error} /> : null}
             {justSaved ? <InlineMessage tone="success" message="已经保存到今天的汇总。" /> : null}
             <div className="result-actions">
-              <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={justSaved}>
-                <Save size={19} />{justSaved ? "已保存" : mealDraft?.saved ? "更新这一餐" : "保存到今天"}
-              </button>
+              {mode === "demo" ? (
+                <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={justSaved}>
+                  <Save size={19} />{justSaved ? "已保存" : mealDraft?.saved ? "更新这一餐" : "保存到今天"}
+                </button>
+              ) : (
+                <InlineMessage tone="warning" message="账号保存还没有开放，这一餐目前不会保存。" />
+              )}
               <button className="secondary-button" type="button" onClick={resetMeal}>
                 <Plus size={19} />记下一餐
               </button>

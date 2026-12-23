@@ -11,6 +11,7 @@ import {
   NutritionConfirmationError,
   type NutritionInputItem,
 } from "@/lib/nutrition/review";
+import { checkWriteAccess } from "@/lib/server/request-access";
 
 const calculationRequestSchema = z
   .object({ items: z.array(nutritionInputItemSchema).min(1).max(20) })
@@ -18,6 +19,10 @@ const calculationRequestSchema = z
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
+    const access = checkWriteAccess(request);
+    if (access.denied) {
+      return access.denied;
+    }
     const rawBody: unknown = await readJsonBody(request, 100_000);
     const input: { items: NutritionInputItem[] } = calculationRequestSchema.parse(rawBody);
     const nutrition: NutritionResult = calculateNutrition(input.items);

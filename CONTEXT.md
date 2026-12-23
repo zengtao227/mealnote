@@ -72,7 +72,7 @@ As of 2026-08-26:
 - independent Nutrition Engine;
 - portion/oil editing and kcal range display;
 - `localStorage` meal saving, updating, deletion and today's summary;
-- SQLite data layer (`node:sqlite`, production Node 24) with versioned schema steps, owner-scoped meal create/update/list/delete and two-user isolation tests; not connected to any route yet. It replaced the never-connected Supabase/PostgreSQL files, which remain only in git history.
+- SQLite data layer (`node:sqlite`, production Node 24) with versioned schema steps, owner-scoped meal create/update/list/delete and two-user isolation tests; not connected to a meal route yet (S4-D). It replaced the never-connected Supabase/PostgreSQL files, which remain only in git history.
 
 ### Verified hardening checkpoints
 
@@ -161,6 +161,9 @@ docs/reports/s3.5-text-heuristic-baseline.md
 
 src/lib/server/database.ts
 src/lib/server/meal-repository.ts
+src/lib/server/auth.ts
+src/lib/server/request-access.ts
+scripts/admin.ts
 
 .github/workflows/ci.yml
 ```
@@ -224,7 +227,7 @@ S3.5-E formative study kit                DONE (merged PR #14)
  ↓
 S3.5-E five-person fieldwork              WAIVED by owner 2026-12-23 (not run, not PASS)
  ↓
-S4  accounts + SQLite on owner VPS        S4-A/S4-B done, S4-C next (docs/proposals/S4-auth-and-database.md)
+S4  accounts + SQLite on owner VPS        S4-A/S4-B merged, S4-C in review (docs/proposals/S4-auth-and-database.md)
  ↓
 pre-S5 source evidence                    DEFERRED
  ↓
@@ -312,4 +315,4 @@ A new developer or agent should read, in this order:
 
 S0-S3 and the S3.5 corpus, recovery UI, collision audit, first source-reviewed catalog batch, and formative-study kit are merged through PR #14. The current 8-profile synthetic text/heuristic baseline contains 90 meals / 112 expected mentions and reports 58.9% extraction recall, 52.3% specific-identity catalog coverage, 44.4% current-UI-recoverable meals, 42% analysis-failure meals, and zero silent wrong or unattributed trusted candidates. These numbers are deterministic regression evidence only, not real-user, OpenAI, nutrition-accuracy, or 10-second validation.
 
-PR #15 added a test-only OpenAI provider contract baseline. It covers the existing provider/request/fallback boundary but does not implement `source_evidence`, run a real model, or unlock S4/S5. On 2026-12-23 the owner waived the S3.5-E five-person fieldwork and lifted the runtime-code freeze, choosing to go straight to S4. The fieldwork was not run: task completion and the 10-second target remain unvalidated and must not be reported as PASS. S4 is planned in `docs/proposals/S4-auth-and-database.md`; the independent review findings were resolved the same day, when the owner also replaced Supabase/PostgreSQL with SQLite on an owner-operated VPS. S4-A (unmatched-text hint, manual recovery when nothing is recognized, save-as-update plus delete, clearable weight input) and S4-B (SQLite data layer) are implemented; the new database/login design still needs its own review before S4-C merges. A green formative result would apply only to the five supported flows plus the explicit unsupported-food guardrail; it must not be generalized to the corpus-wide extraction and coverage gaps. `source_evidence` remains mandatory before S5 real-key deployment.
+PR #15 added a test-only OpenAI provider contract baseline. It covers the existing provider/request/fallback boundary but does not implement `source_evidence`, run a real model, or unlock S4/S5. On 2026-12-23 the owner waived the S3.5-E five-person fieldwork and lifted the runtime-code freeze, choosing to go straight to S4. The fieldwork was not run: task completion and the 10-second target remain unvalidated and must not be reported as PASS. S4 is planned in `docs/proposals/S4-auth-and-database.md`; the independent review findings were resolved the same day, when the owner also replaced Supabase/PostgreSQL with SQLite on an owner-operated VPS. S4-A (unmatched-text hint, manual recovery when nothing is recognized, save-as-update plus delete, clearable weight input) and S4-B (SQLite data layer) are merged; S4-C (one-time login codes, sessions, origin checks, demo/cloud modes) is implemented and must not merge before its independent review; the new database/login design still needs its own review before S4-C merges. A green formative result would apply only to the five supported flows plus the explicit unsupported-food guardrail; it must not be generalized to the corpus-wide extraction and coverage gaps. `source_evidence` remains mandatory before S5 real-key deployment.

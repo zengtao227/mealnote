@@ -20,7 +20,7 @@ MealNote 不是综合减肥平台，也不是让模型凭空编出一个营养�
 
 本地 demo 已可用于交互和数据流验证，但**真实 Supabase + OpenAI 用户环境仍是 NO-GO**，直到数据库 owner integrity、确认/营养正确性、图片/本地持久化边界、Auth 和 usage protection 依次闭合。当前批准的开发顺序见 [开发计划](docs/DEVELOPMENT_PLAN.md)，稳定项目上下文见 [CONTEXT.md](CONTEXT.md)。
 
-2026-08-25 已将 Next.js / `eslint-config-next` 从 16.2.7 升级到 16.3.3；clean Node.js 22 / Linux 验证通过 lint、typecheck、7/7 tests、production build 和 `npm audit` 0 vulnerabilities。
+2026-08-25 已将 Next.js / `eslint-config-next` 从 16.2.7 升级到 16.3.3；clean Node.js 22 / Linux 验证通过 lint、typecheck、7/7 tests、production build 和 `npm audit` 0 vulnerabilities。2026-12-23 升级到 16.4.5 并清零新增依赖漏洞（PR #30）。
 
 ## 产品边界
 

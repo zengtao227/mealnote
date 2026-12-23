@@ -76,7 +76,7 @@ As of 2026-08-26:
 
 ### Verified hardening checkpoints
 
-PR #3 upgraded Next.js / eslint-config-next from 16.2.7 to 16.3.3 and passed clean Linux + Node.js 22 install, lint, typecheck, tests, production build, and `npm audit` with 0 vulnerabilities at that checkpoint. It merged as `ff6d02ec0e6b595dd21a3a2841fe51e365f702cc`.
+PR #3 upgraded Next.js / eslint-config-next from 16.2.7 to 16.3.3 and passed clean Linux + Node.js 22 install, lint, typecheck, tests, production build, and `npm audit` with 0 vulnerabilities at that checkpoint. It merged as `ff6d02ec0e6b595dd21a3a2841fe51e365f702cc`. PR #30 (2026-12-23) is the current dependency baseline: Next.js / eslint-config-next 16.4.5, sharp 0.35.6, zod 4.6.7, vitest 4.1.12, `npm audit` 0 vulnerabilities, no application code changes.
 
 PR #5 closed S1 database owner-integrity boundaries. It was independently re-reviewed after concurrency and migration-failure fixes, then squash-merged to `main` as `bbb7314970596bd3a753b94ebbdd119ea4027a19`. The database boundary now includes owner-aware meal foreign keys, serialized private catalog ownership checks, privileged-write coverage, and fail-closed migration tests.
 
@@ -179,7 +179,7 @@ PR #5 binds meal relationships to owner-aware foreign keys and enforces private 
 
 ### C. Image validation is not full image validation — CLOSED in S3
 
-PR #7 retains the streamed request-body limit, data URL/type checks and 5 MiB encoded-image byte cap, and pins the direct decoder dependency at `sharp 0.35.4`. Both metadata inspection and raw decode use the same untrusted-input options: `failOn: "warning"`, a 16 MP `limitInputPixels`, a 4-channel `limitInputChannels`, `unlimited: false`, and a 3-second libvips processing timeout. V1 rejects any `pages !== 1` before a provider can run, so valid animation and malformed later frames cannot pass through a first-frame-only decode. JPEG/PNG/WebP must survive a bounded full single-frame decode, and MIME/signature/decoded format must agree.
+PR #7 retains the streamed request-body limit, data URL/type checks and 5 MiB encoded-image byte cap, and pins the direct decoder dependency (`sharp 0.35.6` since PR #30). Both metadata inspection and raw decode use the same untrusted-input options: `failOn: "warning"`, a 16 MP `limitInputPixels`, a 4-channel `limitInputChannels`, `unlimited: false`, and a 3-second libvips processing timeout. V1 rejects any `pages !== 1` before a provider can run, so valid animation and malformed later frames cannot pass through a first-frame-only decode. JPEG/PNG/WebP must survive a bounded full single-frame decode, and MIME/signature/decoded format must agree.
 
 The 16 MP / 4-channel / 3-second values are an S3 application-level resource budget, not proof that a public image endpoint is fully DoS-hardened. They close the reproduced 36 MP single-request amplification and later-frame bypass, but `sharp.timeout()` starts only after libvips opens the input and does not bound thread-queue delay or total request lifetime. Outer request deadlines plus deployment-level concurrency, CPU and memory controls remain required before public OpenAI deployment.
 

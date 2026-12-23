@@ -634,6 +634,8 @@ export function MealWorkbench() {
 
   function returnToInput(): void {
     invalidateCalculation();
+    // The next recognition is a new meal, so removing the saved one must not clear this input.
+    setMealDraft(undefined);
     setCatalogSearchOpen(false);
     setCatalogQuery("");
     setStage("input");

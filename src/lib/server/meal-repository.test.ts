@@ -52,7 +52,7 @@ function rowsOf(ownerId: string): unknown[] {
 beforeEach(() => {
   database = openDatabase(":memory:");
   for (const id of [ALICE, BOB]) {
-    database.prepare("INSERT INTO users VALUES (?, ?, ?)").run(id, id, DAY_START);
+    database.prepare("INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)").run(id, id, DAY_START);
   }
 });
 

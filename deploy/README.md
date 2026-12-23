@@ -13,7 +13,9 @@
    MEALNOTE_DB_PATH=/var/lib/mealnote/mealnote.db
    MEALNOTE_ORIGIN=https://mealnote.example.com
    ```
-   不要配置 `OPENAI_API_KEY`：真实模型还没有成本保护。
+   不要配置 `OPENAI_API_KEY`：真实模型还没有成本保护，而且任何人都能注册。
+
+   邮箱和 Google 登录的密钥另放 `/etc/mealnote/secrets.env`（root 拥有，权限 0600），见“登录方式”。
 3. `install -d -o mealnote -g mealnote -m 700 /var/lib/mealnote`，按下一节放好第一个版本，再把 `deploy/mealnote-admin` 装到 `/usr/local/sbin/`。
 4. **先建库再启动**：`sudo /usr/local/sbin/mealnote-admin list-users`。两个进程同时首次建库，可能有一个启动失败。
 5. 安装 `mealnote.service`，`systemctl enable --now mealnote`。
@@ -24,9 +26,33 @@
 1. 从 `main` 的 CI 下载 `mealnote-linux-arm64`，解压到 `/opt/mealnote/releases/<提交号>`，root 拥有。
 2. 改过表结构时，先手动备份一次：`systemctl start mealnote-backup`。
 3. `ln -sfn releases/<提交号> /opt/mealnote/current && systemctl restart mealnote`。
-4. 回滚就是把 `current` 指回旧目录再重启。数据库不回退；旧程序遇到更新的表结构会拒绝启动。
+4. 回滚就是把 `current` 指回旧目录再重启。数据库不回退；旧程序遇到更新的表结构会拒绝启动；这时要连同升级前的备份一起恢复，升级后的新记录会丢。
+
+## 登录方式
+
+把 `deploy/mealnote-login-keys` 装到 `/usr/local/sbin/`，用它写密钥：输入时不显示，写完自动重启，启动失败会还原。
+
+```sh
+sudo mealnote-login-keys mail     # 依次输入 Resend 密钥、发件地址
+sudo mealnote-login-keys google   # 依次输入 Client ID、Client secret
+```
+
+写入的文件是 `/etc/mealnote/secrets.env`，每组两项都填才启用：
+
+```sh
+MEALNOTE_RESEND_API_KEY=...            # 只给发信权限、只限本站发信域名
+MEALNOTE_MAIL_FROM=login@mail.example.com   # 只写地址，不写名字
+MEALNOTE_GOOGLE_CLIENT_ID=...
+MEALNOTE_GOOGLE_CLIENT_SECRET=...
+MEALNOTE_CONTACT=...                   # 显示在隐私说明页
+```
+
+- 邮件：全站每天最多 50 封，每个邮箱 5 封，每个来源 10 封。
+- Google：应用类型选 External 并发布；回调地址是 `https://<域名>/api/auth/google/callback`，必须一字不差。
 
 ## 账号
+
+用户自己用邮箱或 Google 登录时会自动建账号。下面的命令用于排查和应急。
 
 ```sh
 sudo /usr/local/sbin/mealnote-admin create-user --name <昵称>
@@ -34,6 +60,7 @@ sudo /usr/local/sbin/mealnote-admin issue-code --user <用户 ID>       # 10 分
 sudo /usr/local/sbin/mealnote-admin list-users
 sudo /usr/local/sbin/mealnote-admin list-sessions --user <用户 ID>
 sudo /usr/local/sbin/mealnote-admin revoke-session --session <会话 ID>
+sudo /usr/local/sbin/mealnote-admin delete-user --user <用户 ID>       # 连同餐食一起删除，不能撤销
 ```
 
 ## 备份与恢复

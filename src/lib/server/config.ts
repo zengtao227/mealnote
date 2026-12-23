@@ -2,7 +2,25 @@ import { isAbsolute } from "node:path";
 
 export type ServerConfig =
   | { mode: "demo" }
-  | { mode: "cloud"; databasePath: string; origin: string };
+  | {
+      mode: "cloud";
+      databasePath: string;
+      origin: string;
+      /** Each way to sign in is offered only when it is set up. */
+      mail?: MailConfig;
+      google?: GoogleConfig;
+      contact?: string;
+    };
+
+export interface MailConfig {
+  apiKey: string;
+  from: string;
+}
+
+export interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+}
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -23,6 +41,22 @@ export function parseDatabasePath(value: string): string {
   return value;
 }
 
+/** Undefined when neither is set; half a setup is a mistake. */
+function readPair(
+  environment: Environment,
+  first: string,
+  second: string,
+): [string, string] | undefined {
+  const values: (string | undefined)[] = [environment[first], environment[second]];
+  if (values[0] && values[1]) {
+    return [values[0], values[1]];
+  }
+  if (values[0] || values[1]) {
+    throw new Error(`${first} 和 ${second} 必须同时设置。`);
+  }
+  return undefined;
+}
+
 /** Fails instead of falling back: a misconfigured deployment must not silently become a demo. */
 export function readServerConfig(environment: Environment): ServerConfig {
   const mode: string = environment.MEALNOTE_MODE || "demo";
@@ -41,5 +75,14 @@ export function readServerConfig(environment: Environment): ServerConfig {
   if (!databasePath || !origin) {
     throw new Error("cloud 模式必须同时设置 MEALNOTE_DB_PATH 和 MEALNOTE_ORIGIN。");
   }
-  return { mode, databasePath: parseDatabasePath(databasePath), origin: parseOrigin(origin) };
+  const mail = readPair(environment, "MEALNOTE_RESEND_API_KEY", "MEALNOTE_MAIL_FROM");
+  const google = readPair(environment, "MEALNOTE_GOOGLE_CLIENT_ID", "MEALNOTE_GOOGLE_CLIENT_SECRET");
+  return {
+    mode,
+    databasePath: parseDatabasePath(databasePath),
+    origin: parseOrigin(origin),
+    mail: mail && { apiKey: mail[0], from: mail[1] },
+    google: google && { clientId: google[0], clientSecret: google[1] },
+    contact: environment.MEALNOTE_CONTACT || undefined,
+  };
 }

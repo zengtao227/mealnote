@@ -5,6 +5,7 @@
 import { parseArgs } from "node:util";
 import {
   createUser,
+  deleteUser,
   issueLoginCode,
   listSessions,
   listUsers,
@@ -18,7 +19,8 @@ const USAGE: string = `用法：
   list-users
   issue-code --user <用户 ID>        生成 10 分钟有效的一次性登录码
   list-sessions --user <用户 ID>
-  revoke-session --session <会话 ID>  立即生效`;
+  revoke-session --session <会话 ID>  立即生效
+  delete-user --user <用户 ID>       连同全部餐食一起删除，不能撤销`;
 
 function required(value: string | undefined): string {
   if (!value) {
@@ -62,6 +64,12 @@ function run(): void {
           throw new Error("没有这个会话，或已经吊销。");
         }
         console.log("已吊销");
+        break;
+      case "delete-user":
+        if (!deleteUser(database, required(values.user))) {
+          throw new Error("没有这个用户。");
+        }
+        console.log("已删除");
         break;
       default:
         throw new Error(USAGE);

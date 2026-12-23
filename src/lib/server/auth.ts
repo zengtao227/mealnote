@@ -10,11 +10,19 @@ const CODE_ALPHABET: string = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH: number = 8;
 const CODE_LIFETIME_MS: number = 10 * 60 * 1000;
 const SESSION_TOKEN_PATTERN: RegExp = /^[A-Za-z0-9_-]{43}$/;
+const DAILY_EMAIL_LIMIT: number = 50;
+const DAILY_LIMIT_PER_EMAIL: number = 5;
+const EMAIL_PATTERN: RegExp = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}$/;
 export const SESSION_LIFETIME_SECONDS: number = 90 * 24 * 60 * 60;
 
 export interface User {
   id: string;
   display_name: string;
+}
+
+export interface Login {
+  token: string;
+  user: User;
 }
 
 export interface SessionSummary {
@@ -27,6 +35,23 @@ export interface SessionSummary {
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+/**
+ * One mailbox, one spelling: Gmail ignores dots and anything after "+". Returns undefined for
+ * anything that is not a plain ASCII address, so look-alike letters never reach the database.
+ */
+export function normalizeEmail(value: string): string | undefined {
+  const email: string = value.trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) {
+    return undefined;
+  }
+  const [name, domain] = email.split("@");
+  if (domain !== "gmail.com" && domain !== "googlemail.com") {
+    return email;
+  }
+  const mailbox: string = name.split("+")[0].replaceAll(".", "");
+  return mailbox ? `${mailbox}@gmail.com` : undefined;
 }
 
 export function createUser(
@@ -44,16 +69,39 @@ export function createUser(
   return user;
 }
 
-export function listUsers(database: DatabaseSync): User[] {
-  return database
-    .prepare("SELECT id, display_name FROM users ORDER BY created_at, id")
-    .all() as unknown as User[];
+function findOrCreateUserByEmail(database: DatabaseSync, email: string, now: Date): User {
+  const existing = database
+    .prepare("SELECT id, display_name FROM users WHERE email = ?")
+    .get(email) as User | undefined;
+  if (existing) {
+    return existing;
+  }
+  const user: User = createUser(database, email.split("@")[0].slice(0, 30), now);
+  database.prepare("UPDATE users SET email = ? WHERE id = ?").run(email, user.id);
+  return user;
 }
 
-export function issueLoginCode(
+export function listUsers(database: DatabaseSync): (User & { email: string | null })[] {
+  return database
+    .prepare("SELECT id, display_name, email FROM users ORDER BY created_at, id")
+    .all() as unknown as (User & { email: string | null })[];
+}
+
+/** Removes the account and everything it owns. Backups keep a copy until they expire. */
+export function deleteUser(database: DatabaseSync, userId: string): boolean {
+  return transaction(database, () => {
+    for (const table of ["meals", "sessions", "login_codes"]) {
+      const owner: string = table === "meals" ? "owner_id" : "user_id";
+      database.prepare(`DELETE FROM ${table} WHERE ${owner} = ?`).run(userId);
+    }
+    return Number(database.prepare("DELETE FROM users WHERE id = ?").run(userId).changes) === 1;
+  });
+}
+
+function storeNewCode(
   database: DatabaseSync,
-  userId: string,
-  now: Date = new Date(),
+  owner: { userId: string } | { email: string },
+  now: Date,
 ): { code: string; expires_at: string } {
   const code: string = Array.from(
     { length: CODE_LENGTH },
@@ -61,9 +109,71 @@ export function issueLoginCode(
   ).join("");
   const expiresAt: string = new Date(now.getTime() + CODE_LIFETIME_MS).toISOString();
   database
-    .prepare("INSERT INTO login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)")
-    .run(digest(code), userId, expiresAt);
+    .prepare(
+      `INSERT INTO login_codes (code_hash, user_id, email, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(
+      digest(code),
+      "userId" in owner ? owner.userId : null,
+      "email" in owner ? owner.email : null,
+      now.toISOString(),
+      expiresAt,
+    );
   return { code, expires_at: expiresAt };
+}
+
+export function issueLoginCode(
+  database: DatabaseSync,
+  userId: string,
+  now: Date = new Date(),
+): { code: string; expires_at: string } {
+  return storeNewCode(database, { userId }, now);
+}
+
+/**
+ * Reserves one of today's emails together with its code, or returns undefined when the limit is
+ * reached. Counted in the database, so a restart does not reset it. Days are UTC, like the mail
+ * provider's quota. No account exists until the code comes back.
+ */
+export function issueEmailCode(
+  database: DatabaseSync,
+  email: string,
+  now: Date = new Date(),
+): string | undefined {
+  const timestamp: string = now.toISOString();
+  const dayStart: string = `${timestamp.slice(0, 10)}T00:00:00.000Z`;
+  return transaction(database, () => {
+    database
+      .prepare("DELETE FROM login_codes WHERE created_at < ? AND expires_at <= ?")
+      .run(dayStart, timestamp);
+    const sent = database
+      .prepare(
+        `SELECT count(*) AS total, count(*) FILTER (WHERE email = ?) AS same_email
+         FROM login_codes WHERE email IS NOT NULL AND created_at >= ?`,
+      )
+      .get(email, dayStart) as { total: number; same_email: number };
+    return sent.total >= DAILY_EMAIL_LIMIT || sent.same_email >= DAILY_LIMIT_PER_EMAIL
+      ? undefined
+      : storeNewCode(database, { email }, now).code;
+  });
+}
+
+/** For a code whose email was not sent. */
+export function discardLoginCode(database: DatabaseSync, code: string): void {
+  database.prepare("DELETE FROM login_codes WHERE code_hash = ?").run(digest(code));
+}
+
+function startSession(database: DatabaseSync, user: User, now: Date): Login {
+  const token: string = randomBytes(32).toString("base64url");
+  const expiresAt: string = new Date(now.getTime() + SESSION_LIFETIME_SECONDS * 1000).toISOString();
+  database
+    .prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(randomUUID(), user.id, digest(token), now.toISOString(), expiresAt);
+  return { token, user };
 }
 
 /** Returns undefined for every kind of bad code, so callers cannot reveal which kind it was. */
@@ -71,7 +181,7 @@ export function redeemLoginCode(
   database: DatabaseSync,
   rawCode: string,
   now: Date = new Date(),
-): { token: string; user: User } | undefined {
+): Login | undefined {
   const codeHash: string = digest(rawCode.toUpperCase().replace(/[\s-]/g, ""));
   const timestamp: string = now.toISOString();
   return transaction(database, () => {
@@ -80,26 +190,49 @@ export function redeemLoginCode(
       .prepare(
         `UPDATE login_codes SET used_at = ?
          WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?
-         RETURNING user_id`,
+         RETURNING user_id, email`,
       )
-      .get(timestamp, codeHash, timestamp) as { user_id: string } | undefined;
+      .get(timestamp, codeHash, timestamp) as
+      | { user_id: string; email: null }
+      | { user_id: null; email: string }
+      | undefined;
     if (!claimed) {
       return undefined;
     }
-    const token: string = randomBytes(32).toString("base64url");
-    const expiresAt: string = new Date(
-      now.getTime() + SESSION_LIFETIME_SECONDS * 1000,
-    ).toISOString();
+    const user: User =
+      claimed.email === null
+        ? (database
+            .prepare("SELECT id, display_name FROM users WHERE id = ?")
+            .get(claimed.user_id) as unknown as User)
+        : findOrCreateUserByEmail(database, claimed.email, now);
+    return startSession(database, user, now);
+  });
+}
+
+/**
+ * Google's own identifier comes first, because an address can change. `email` is only passed when
+ * Google vouches for it; it joins the account that a login code for the same mailbox opens.
+ */
+export function signInWithGoogle(
+  database: DatabaseSync,
+  identity: { subject: string; email: string | undefined },
+  now: Date = new Date(),
+): Login | undefined {
+  return transaction(database, () => {
+    const known = database
+      .prepare("SELECT id, display_name FROM users WHERE google_sub = ?")
+      .get(identity.subject) as User | undefined;
+    if (known) {
+      return startSession(database, known, now);
+    }
+    if (!identity.email) {
+      return undefined;
+    }
+    const user: User = findOrCreateUserByEmail(database, identity.email, now);
     database
-      .prepare(
-        `INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(randomUUID(), claimed.user_id, digest(token), timestamp, expiresAt);
-    const user = database
-      .prepare("SELECT id, display_name FROM users WHERE id = ?")
-      .get(claimed.user_id) as unknown as User;
-    return { token, user };
+      .prepare("UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL")
+      .run(identity.subject, user.id);
+    return startSession(database, user, now);
   });
 }
 
@@ -157,20 +290,27 @@ export function revokeSession(
  * One source is stopped early, so it cannot lock everybody else out. The much higher total still
  * bounds guessing from many sources, and with it the memory used here.
  */
-export class LoginFailureLimit {
-  private readonly maxPerSource: number = 10;
-  private readonly maxTotal: number = 300;
-  private failures: { source: string; at: number }[] = [];
+export class SourceLimit {
+  private events: { source: string; at: number }[] = [];
+  private readonly maxPerSource: number;
+  private readonly maxTotal: number;
+  private readonly windowMs: number;
+
+  constructor(maxPerSource: number, maxTotal: number, windowMs: number) {
+    this.maxPerSource = maxPerSource;
+    this.maxTotal = maxTotal;
+    this.windowMs = windowMs;
+  }
 
   isBlocked(source: string, now: number = Date.now()): boolean {
-    this.failures = this.failures.filter(({ at }) => at > now - CODE_LIFETIME_MS);
+    this.events = this.events.filter(({ at }) => at > now - this.windowMs);
     return (
-      this.failures.length >= this.maxTotal ||
-      this.failures.filter((failure) => failure.source === source).length >= this.maxPerSource
+      this.events.length >= this.maxTotal ||
+      this.events.filter((event) => event.source === source).length >= this.maxPerSource
     );
   }
 
-  recordFailure(source: string, now: number = Date.now()): void {
-    this.failures.push({ source, at: now });
+  record(source: string, now: number = Date.now()): void {
+    this.events.push({ source, at: now });
   }
 }

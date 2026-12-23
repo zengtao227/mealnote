@@ -97,7 +97,7 @@ describe("openDatabase", () => {
       DROP TABLE login_codes;
       DROP TABLE sessions;
       CREATE TABLE sessions (blocker TEXT);
-      INSERT INTO users VALUES ('u', 'kept', 'now');
+      INSERT INTO users (id, display_name, created_at) VALUES ('u', 'kept', 'now');
       PRAGMA user_version = 1;
     `);
     database.close();
@@ -126,7 +126,7 @@ describe("openDatabase", () => {
     "rejects a meal row without items at the database level: %s",
     (snapshot: string) => {
       const database = openDatabase(path);
-      database.exec("INSERT INTO users VALUES ('u', 'u', 'now')");
+      database.exec("INSERT INTO users (id, display_name, created_at) VALUES ('u', 'u', 'now')");
       expect(() =>
         database
           .prepare("INSERT INTO meals VALUES ('u', 'm', 'now', 'text', '', ?, 1, 'now', 'now')")

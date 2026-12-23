@@ -1,4 +1,4 @@
-# 审查说明：S4-D 保存与历史、S4-E 部署，及 S4-C 的审查后修复
+# 审查说明：S4-D 保存与历史、S4-E 部署、公开登录，及 S4-C 的审查后修复
 
 上线后的独立审查。owner 2026-12-23 决定先合并上线，最后统一审查，有问题再修。
 
@@ -8,7 +8,8 @@
 - **S4-D**：`git diff 5cdd4e6..b3f02b4`。主要文件：
   - 服务端：`src/app/api/meals/`、`src/lib/server/{meal-request,meal-repository,nutrition-version,request-access}.ts`、`src/app/api/nutrition/calculate/route.ts`
   - 页面：`src/lib/storage/{meal-store,local-day}.ts`、`src/components/{meal-workbench,meal-history}.tsx`
-- **S4-E**：`git diff 98caf35..de02411`（线上运行的就是 `de02411`）。主要文件：`deploy/`、`scripts/backup.ts`、`.github/workflows/ci.yml`、`next.config.ts`、`src/lib/server/auth.ts` 的 `LoginFailureLimit`、`src/app/api/auth/login/route.ts`。
+- **S4-E**：`git diff 98caf35..de02411`。主要文件：`deploy/`、`scripts/backup.ts`、`.github/workflows/ci.yml`、`next.config.ts`、`src/lib/server/auth.ts` 的 `LoginFailureLimit`、`src/app/api/auth/login/route.ts`。
+- **公开登录**：`git diff 35e6365..main -- src scripts deploy`。邮箱登录码、Google 登录、数据库第 3 步升级、隐私说明页。主要文件：`src/lib/server/{auth,google-login,login-mail,config}.ts`、`src/app/api/auth/{email,google}/`、`src/components/account-sign-in.tsx`。
 - 规划：`docs/proposals/S4-auth-and-database.md` 3.3、3.6–3.8 和 S4-E；验收：`.agent/evals/s4-auth-and-database.md`。
 
 ## 只读约束
@@ -17,7 +18,7 @@
 
 ## 已定事项，不重审
 
-- 自有 VPS + SQLite；一次性登录码；S4-B/C 审查中结论为“同意”的项。
+- 自有 VPS + SQLite；公开注册，邮箱登录码加 Google，不设密码；全站每天最多 50 封邮件；S4-B/C 审查中结论为“同意”的项。
 - 首次保存响应丢失、别处又删掉后，再点保存会重新记下（规划 3.6 已接受）。
 - 删除不核对 `revision`；本地演示的记录不自动导入账号。
 
@@ -34,7 +35,10 @@
 - **R9 登录限流**：来源地址取自反向代理写入的 `X-Real-IP`。能否伪造或绕过？共用出口、IPv6 换地址时会怎样？单来源 10 次、全站 300 次（都是 10 分钟）是否合适？
 - **R10 部署与权限**：systemd 单元、管理命令、配置文件权限有没有多给权限或泄露信息？部署包里有没有不该带的东西？
 - **R11 备份与恢复**：备份是否一致？中途失败会不会留下看似正常的坏备份，或误删旧备份？恢复步骤照做能不能成功？
-- **R12 测试与过度设计**：哪些测试会假通过？哪些内容可以删掉而不影响目标？
+- **R12 邮箱登录**：能否登录到别人的账号？能否绕过发信上限、拿本站乱发邮件，或看出某邮箱有没有账号？邮箱归一化会不会把两个人并成一个？
+- **R13 Google 登录**：`state`、`nonce`、令牌核对和账号合并有没有漏洞？不验签名（令牌由服务端直接从 Google 取得）是否成立？跳转地址能否被操纵？
+- **R14 升级与隐私**：数据库升级会不会丢数据？隐私说明与实际行为是否一致？日志里会不会出现邮箱、登录码或密钥？
+- **R15 测试与过度设计**：哪些测试会假通过？哪些内容可以删掉而不影响目标？
 
 ## 输出格式
 

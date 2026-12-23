@@ -2,8 +2,8 @@
 
 ## 范围
 
-- 数据库（已合并，PR #33）：`src/lib/server/database.ts`、`src/lib/server/meal-repository.ts`
-- 登录（本次 PR，**审查通过前不合并**）：`src/lib/server/{auth,config,runtime,request-access}.ts`、`src/app/api/auth/`、`src/app/api/analyze/route.ts`、`src/app/api/nutrition/calculate/route.ts`、`src/instrumentation.ts`、`scripts/admin.ts`、`src/components/{account-sign-in,meal-workbench}.tsx`
+- 数据库（PR #33 已合并；**`database.ts` 的第二步表结构升级 `login_codes`、`sessions` 是本次新增**）：`src/lib/server/database.ts`、`src/lib/server/meal-repository.ts`
+- 登录（本次 PR，**审查通过前不合并**）：`src/lib/server/{auth,config,runtime,request-access}.ts`、`src/app/api/auth/`、`src/app/api/analyze/route.ts`、`src/app/api/nutrition/calculate/route.ts`、`src/instrumentation.ts`、`src/app/page.tsx`（决定页面用哪种模式）、`scripts/admin.ts`、`src/components/{account-sign-in,meal-workbench}.tsx`
 - 代码基线：`ade256c`（S4-B 合并后）。规划：`docs/proposals/S4-auth-and-database.md` 第 3 节。
 
 ## 只读约束
@@ -13,7 +13,7 @@
 ## 已定事项，不重审
 
 - 自有 VPS + SQLite；没有行级权限，用集中模块和双用户测试代替。
-- 管理员发一次性登录码，仅限邀请；失败限流是全站计数，有人乱试时别人也会暂时登不进来，邀请阶段接受。
+- 管理员发一次性登录码，仅限邀请。
 - 登录后还不能保存餐食（S4-D）；部署和备份在 S4-E。
 - demo 模式没有账号，识别和计算接口不检查来源和登录，与以前一致。
 
@@ -25,7 +25,7 @@
 - **R4 登录码**：生成是否安全随机？10 分钟有效期、只能用一次、同时提交两次，有没有绕过？不同失败原因能否从响应区分？
 - **R5 会话**：90 天到期、当前设备登出、管理员吊销是否立即生效？cookie 属性是否正确？令牌会不会出现在日志、响应正文或页面脚本里？
 - **R6 来源检查**：所有写接口是否都检查了 `Origin`？缺失、`null`、伪造 `Host` / `X-Forwarded-*` 是否都被拒绝？
-- **R7 限流**：计数能否被并发绕过？会不会无限占用内存？
+- **R7 限流**：计数能否被并发绕过？会不会无限占用内存？另请评估一个已知代价：计数是全站的，`Origin` 用脚本可以伪造，所以任何人每 10 分钟发 30 次错误码，就能让所有人都无法新登录（有效码也返回 429；已登录的人不受影响）。邀请阶段能否接受？如果不能，最小改法是什么？
 - **R8 模式与启动**：哪些错误配置仍能启动？`cloud` 模式有没有读写本地记录、接受照片或退回 demo 的路径？
 - **R9 草稿归属**：会话失效后同账号恢复、换账号清空、迟到的响应，有没有串号？
 - **R10 测试与过度设计**：哪些测试会假通过？哪些内容可以删掉而不影响目标？

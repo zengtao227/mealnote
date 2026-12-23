@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MealAnalysis } from "@/lib/ai/meal-analysis-schema";
 import type { User } from "@/lib/server/auth";
 
 const ORIGIN: string = "https://meal.example";
@@ -230,6 +231,38 @@ describe("sessions on protected routes", () => {
     expect(response.headers.get("set-cookie")).toMatch(/^__Host-mealnote_session=; Max-Age=0; /);
     expect(await sessionStatus(cookie)).toBe(401);
     expect(await sessionStatus(otherDevice)).toBe(200);
+  });
+
+  it("rejects bodies that name an owner, and never lets meal data be cached", async () => {
+    const options: RequestOptions = { origin: ORIGIN, cookie: await signIn() };
+    const analyze = (body: object) => app.analyze.POST(post("/api/analyze", body, options));
+    const calculate = (body: object) =>
+      app.calculate.POST(post("/api/nutrition/calculate", body, options));
+
+    const analyzed = await analyze(meal);
+    const { analysis } = (await analyzed.clone().json()) as { analysis: MealAnalysis };
+    const confirmed = {
+      items: analysis.items.map((item) => ({
+        ...item,
+        confirmation_acknowledged: true,
+        edited_fields: [],
+        review_metadata_basis: "client-reported",
+      })),
+    };
+    const accepted = [analyzed, await calculate(confirmed)];
+    const rejected = [];
+    for (const field of ["user_id", "owner_id"]) {
+      rejected.push(await analyze({ ...meal, [field]: alice.id }));
+      rejected.push(await calculate({ ...confirmed, [field]: alice.id }));
+    }
+    const unrecognized = await analyze({ ...meal, text: "你好" });
+
+    expect(accepted.map((response) => response.status)).toEqual([200, 200]);
+    expect(rejected.map((response) => response.status)).toEqual([400, 400, 400, 400]);
+    expect(unrecognized.status).toBe(422);
+    for (const response of [...accepted, ...rejected, unrecognized]) {
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    }
   });
 
   it("refuses photos on the server in cloud mode", async () => {

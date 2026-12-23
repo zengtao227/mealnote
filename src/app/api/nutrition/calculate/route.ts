@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { readJsonBody } from "@/lib/http/read-json-body";
 import {
@@ -11,7 +11,7 @@ import {
   NutritionConfirmationError,
   type NutritionInputItem,
 } from "@/lib/nutrition/review";
-import { checkWriteAccess } from "@/lib/server/request-access";
+import { checkWriteAccess, privateJson } from "@/lib/server/request-access";
 
 const calculationRequestSchema = z
   .object({ items: z.array(nutritionInputItemSchema).min(1).max(20) })
@@ -26,7 +26,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const rawBody: unknown = await readJsonBody(request, 100_000);
     const input: { items: NutritionInputItem[] } = calculationRequestSchema.parse(rawBody);
     const nutrition: NutritionResult = calculateNutrition(input.items);
-    return NextResponse.json({ nutrition });
+    return privateJson({ nutrition });
   } catch (error: unknown) {
     const message: string =
       error instanceof ZodError
@@ -38,6 +38,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       error instanceof NutritionConfirmationError || error instanceof NutritionResolutionError
         ? 422
         : 400;
-    return NextResponse.json({ error: message.trim() }, { status });
+    return privateJson({ error: message.trim() }, status);
   }
 }

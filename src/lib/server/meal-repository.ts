@@ -24,7 +24,7 @@ const mealContentSchema = z
   .strict();
 
 // Fixed-width UTC timestamps, so comparing them as text is comparing them in time.
-const instantSchema = canonicalIsoDateSchema.refine((value: string) => value.length === 24);
+export const instantSchema = canonicalIsoDateSchema.refine((value: string) => value.length === 24);
 
 const newMealSchema = mealContentSchema
   .extend({ id: z.uuid(), eaten_at: instantSchema })
@@ -71,9 +71,8 @@ function findMeal(database: DatabaseSync, ownerId: string, id: string): StoredMe
   return row && toStoredMeal(row);
 }
 
-function hasSameContent(current: StoredMeal, meal: NewMeal): boolean {
+function hasSameContent(current: StoredMeal, meal: MealContent): boolean {
   return (
-    current.eaten_at === meal.eaten_at &&
     current.input_source === meal.input_source &&
     current.raw_input === meal.raw_input &&
     JSON.stringify(current.snapshot) === JSON.stringify(meal.snapshot)
@@ -92,7 +91,7 @@ export function createMeal(
   return transaction(database, (): CreateMealResult => {
     const current: StoredMeal | undefined = findMeal(database, ownerId, meal.id);
     if (current) {
-      return hasSameContent(current, meal)
+      return current.eaten_at === meal.eaten_at && hasSameContent(current, meal)
         ? { status: "already-saved", meal: current }
         : { status: "conflict", current };
     }
@@ -143,9 +142,14 @@ export function updateMeal(
         id,
         revision,
       ) as MealRow | undefined;
-    return row
-      ? { status: "updated", meal: toStoredMeal(row) }
-      : { status: "conflict", current: findMeal(database, ownerId, id) };
+    if (row) {
+      return { status: "updated", meal: toStoredMeal(row) };
+    }
+    // The same content is already stored: a retry after the first response was lost.
+    const current: StoredMeal | undefined = findMeal(database, ownerId, id);
+    return current && hasSameContent(current, content)
+      ? { status: "updated", meal: current }
+      : { status: "conflict", current };
   });
 }
 

@@ -11,6 +11,7 @@ import {
   NutritionConfirmationError,
   type NutritionInputItem,
 } from "@/lib/nutrition/review";
+import { CURRENT_NUTRITION_VERSION } from "@/lib/server/nutrition-version";
 import { checkWriteAccess, privateJson } from "@/lib/server/request-access";
 
 const calculationRequestSchema = z
@@ -26,7 +27,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const rawBody: unknown = await readJsonBody(request, 100_000);
     const input: { items: NutritionInputItem[] } = calculationRequestSchema.parse(rawBody);
     const nutrition: NutritionResult = calculateNutrition(input.items);
-    return privateJson({ nutrition });
+    return privateJson({ nutrition, version: CURRENT_NUTRITION_VERSION });
   } catch (error: unknown) {
     const message: string =
       error instanceof ZodError

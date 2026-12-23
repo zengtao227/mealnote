@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { NextResponse } from "next/server";
 import { ACCOUNT_HEADER } from "@/lib/http/account-header";
 import { findSessionUser, SESSION_LIFETIME_SECONDS, type User } from "@/lib/server/auth";
@@ -65,6 +66,32 @@ export function rejectChangedAccount(request: Request, user: User): NextResponse
     : privateJson({ error: "登录账号已切换。", code: "account-changed", user }, 409);
 }
 
+/** The session user, provided the page also shows that account. */
+function requireShownUser(request: Request, config: CloudConfig): User | NextResponse {
+  const user: User | NextResponse = requireUser(request, config);
+  return user instanceof NextResponse ? user : rejectChangedAccount(request, user) ?? user;
+}
+
+/** Gate for routes on stored meals. The owner comes from the session and from nowhere else. */
+export function openAccount(
+  request: Request,
+): { database: DatabaseSync; ownerId: string } | NextResponse {
+  const config: ServerConfig = serverConfig();
+  if (config.mode === "demo") {
+    return privateJson({ error: "本地演示的记录只保存在浏览器里。" }, 404);
+  }
+  // Browsers send no Origin with a same-site GET, and reading changes nothing.
+  const crossSite: NextResponse | undefined =
+    request.method === "GET" ? undefined : rejectCrossSite(request, config);
+  if (crossSite) {
+    return crossSite;
+  }
+  const user: User | NextResponse = requireShownUser(request, config);
+  return user instanceof NextResponse
+    ? user
+    : { database: sharedDatabase(config.databasePath), ownerId: user.id };
+}
+
 export interface WriteAccess {
   mode: ServerConfig["mode"];
   denied?: NextResponse;
@@ -80,9 +107,6 @@ export function checkWriteAccess(request: Request): WriteAccess {
   if (crossSite) {
     return { mode: config.mode, denied: crossSite };
   }
-  const user: User | NextResponse = requireUser(request, config);
-  return {
-    mode: config.mode,
-    denied: user instanceof NextResponse ? user : rejectChangedAccount(request, user),
-  };
+  const user: User | NextResponse = requireShownUser(request, config);
+  return { mode: config.mode, denied: user instanceof NextResponse ? user : undefined };
 }

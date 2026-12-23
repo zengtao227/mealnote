@@ -11,6 +11,7 @@ import {
   resolveFoodProfile,
   type FoodProfileResolution,
 } from "@/lib/nutrition/food-database";
+import { CURRENT_NUTRITION_VERSION } from "@/lib/server/nutrition-version";
 
 export const S35_ENGINE_BASE_REVISION: string =
   "b6cb11ff03ce07608bf84e7e07eb46a2f93991b0";
@@ -646,7 +647,7 @@ export function measureMealCorpus(
       input_modality: "text",
       required_node_major: 22,
       catalog_profile_count: FOOD_PROFILES.length,
-      catalog_digest: digest(JSON.stringify(FOOD_PROFILES)),
+      catalog_digest: CURRENT_NUTRITION_VERSION.catalog_digest,
     },
     overall: summarize(measurements),
     by_split: bySplit,

@@ -22,7 +22,8 @@ This page extends MealNote's Scandinavian/functional food-journal system for the
 
 - Always show the user's original text on the review page. List fragments without a match in one warning; never claim that everything was recognized.
 - When nothing is recognized, open the review page with the catalog search already expanded and calculation disabled.
-- Today's meals sit in a collapsed list under the summary; removal needs a second tap inline, not a dialog.
+- Meals sit in a collapsed list under the summary, one day at a time with previous/next buttons and a date field; removal needs a second tap inline, not a dialog.
+- When records cannot be read, show “—” in the summary with an error and a retry action, never zeros.
 - A weight field may be empty while editing; show the allowed range below it and disable confirmation and calculation.
 
 ## Interaction and accessibility

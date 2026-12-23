@@ -285,6 +285,25 @@ summary:focus-visible {
   flex: 0 0 auto;
 }
 
+.day-picker {
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.meal-entry {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.meal-entry p {
+  margin: 0 0 6px;
+  color: var(--color-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .removal-confirm {
   display: flex;
   gap: 16px;
@@ -298,6 +317,10 @@ summary:focus-visible {
 
 .today-meals li strong {
   font-size: 14px;
+}
+
+.today-meals .meal-entry strong {
+  display: inline;
 }
 
 .today-meals li span,

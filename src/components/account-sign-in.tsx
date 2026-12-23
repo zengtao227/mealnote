@@ -1,10 +1,6 @@
 import { ArrowRight, CircleUserRound } from "lucide-react";
 import { useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-
-export interface AccountUser {
-  id: string;
-  display_name: string;
-}
+import type { AccountUser } from "@/lib/storage/meal-store";
 
 interface AccountSignInProps {
   notice?: string;

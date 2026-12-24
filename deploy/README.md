@@ -65,6 +65,11 @@ sudo /usr/local/sbin/mealnote-admin delete-user --user <用户 ID>       # 连�
 
 ## 备份与恢复
 
-- `/etc/mealnote/backup.env` 写 `BACKUP_SSH_HOST` 和 `BACKUP_DIR`；用 drop-in 设 `User=` 为能连备份机的账号。
-- 安装 `mealnote-backup.{service,timer}`，`systemctl enable --now mealnote-backup.timer`。每晚一份，保留 90 天。
-- 恢复：停服务；把现有数据库连同 `-wal`、`-shm` 文件移走；`gunzip -c <备份> > /var/lib/mealnote/mealnote.db`，归 `mealnote`、权限 0600；`sudo /usr/local/sbin/mealnote-admin list-users` 核对后再启动。
+- `/etc/mealnote/backup.env` 写 `BACKUP_SSH_HOST` 和 `BACKUP_DIR`；用 drop-in 设 `User=` 为能连备份机的账号。这个账号只需要一条免密权限：
+  `<账号> ALL=(root) NOPASSWD: /usr/local/sbin/mealnote-admin backup`
+- 安装 `mealnote-backup.{service,timer}`，`systemctl enable --now mealnote-backup.timer`。每晚一份，保留 90 天；新备份成功后才清理旧的，所以备份停了旧的也会留着。
+- 恢复：
+  1. 停服务，把现有数据库连同 `-wal`、`-shm` 文件移走。
+  2. `gunzip -t <备份>` 没有报错，再 `gunzip -c <备份> > /var/lib/mealnote/mealnote.db`，归 `mealnote`、权限 0600。
+  3. `sudo /usr/local/sbin/mealnote-admin finish-restore`：检查数据库，列出每个账号的餐数，并作废全部旧会话和登录码（否则备份之后退出或吊销的会话会重新有效）。空文件会报错。不要用 `list-users` 代替，它遇到空文件会新建一个空库。
+  4. 核对账号和餐数，再启动服务。备份之后删除过的账号会回来，要重新删除。

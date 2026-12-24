@@ -88,8 +88,19 @@ export function listUsers(database: DatabaseSync): (User & { email: string | nul
 }
 
 /** Removes the account and everything it owns. Backups keep a copy until they expire. */
-export function deleteUser(database: DatabaseSync, userId: string): boolean {
+export function deleteUser(
+  database: DatabaseSync,
+  userId: string,
+  now: Date = new Date(),
+): boolean {
   return transaction(database, () => {
+    // Emailed codes belong to an address, not to a user. The emptied rows still count for today.
+    database
+      .prepare(
+        `UPDATE login_codes SET email = '', used_at = coalesce(used_at, ?)
+         WHERE email = (SELECT email FROM users WHERE id = ?)`,
+      )
+      .run(now.toISOString(), userId);
     for (const table of ["meals", "sessions", "login_codes"]) {
       const owner: string = table === "meals" ? "owner_id" : "user_id";
       database.prepare(`DELETE FROM ${table} WHERE ${owner} = ?`).run(userId);
@@ -159,7 +170,7 @@ export function issueEmailCode(
   });
 }
 
-/** For a code whose email was not sent. */
+/** Only for a code whose email was certainly not sent: this also gives back its place in the limit. */
 export function discardLoginCode(database: DatabaseSync, code: string): void {
   database.prepare("DELETE FROM login_codes WHERE code_hash = ?").run(digest(code));
 }
@@ -210,6 +221,24 @@ export function redeemLoginCode(
 }
 
 /**
+ * `email` belongs to this Google account now. Whoever had it before keeps their own account and
+ * signs in with their own Google account; otherwise a login code would let the new holder in.
+ * An account that never used Google is not touched: two accounts are never merged here.
+ */
+function moveEmailToGoogleAccount(database: DatabaseSync, subject: string, email: string): void {
+  database
+    .prepare("UPDATE users SET email = NULL WHERE email = ? AND google_sub <> ?")
+    .run(email, subject);
+  const taken: boolean =
+    database
+      .prepare("SELECT 1 FROM users WHERE email = ? AND google_sub IS NULL")
+      .get(email) !== undefined;
+  database
+    .prepare("UPDATE users SET email = ? WHERE google_sub = ?")
+    .run(taken ? null : email, subject);
+}
+
+/**
  * Google's own identifier comes first, because an address can change. `email` is only passed when
  * Google vouches for it; it joins the account that a login code for the same mailbox opens.
  */
@@ -219,6 +248,9 @@ export function signInWithGoogle(
   now: Date = new Date(),
 ): Login | undefined {
   return transaction(database, () => {
+    if (identity.email) {
+      moveEmailToGoogleAccount(database, identity.subject, identity.email);
+    }
     const known = database
       .prepare("SELECT id, display_name FROM users WHERE google_sub = ?")
       .get(identity.subject) as User | undefined;
@@ -230,7 +262,7 @@ export function signInWithGoogle(
     }
     const user: User = findOrCreateUserByEmail(database, identity.email, now);
     database
-      .prepare("UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL")
+      .prepare("UPDATE users SET google_sub = ? WHERE id = ?")
       .run(identity.subject, user.id);
     return startSession(database, user, now);
   });
@@ -284,6 +316,28 @@ export function revokeSession(
     .prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
     .run(now.toISOString(), sessionId);
   return Number(result.changes) === 1;
+}
+
+/**
+ * A backup also brings back sessions that were ended after it was made, so everybody signs in
+ * again. Returns what was restored, for comparison.
+ */
+export function finishRestore(
+  database: DatabaseSync,
+  now: Date = new Date(),
+): (User & { email: string | null; meals: number })[] {
+  const timestamp: string = now.toISOString();
+  return transaction(database, () => {
+    database.prepare("UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL").run(timestamp);
+    database.prepare("UPDATE login_codes SET used_at = ? WHERE used_at IS NULL").run(timestamp);
+    return database
+      .prepare(
+        `SELECT id, display_name, email,
+           (SELECT count(*) FROM meals WHERE owner_id = users.id) AS meals
+         FROM users ORDER BY id`,
+      )
+      .all() as unknown as (User & { email: string | null; meals: number })[];
+  });
 }
 
 /**

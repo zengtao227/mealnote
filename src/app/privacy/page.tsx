@@ -14,7 +14,7 @@ export default async function PrivacyPage(): Promise<ReactNode> {
     <main className="app-shell">
       <article className="workbench policy">
         <h1>隐私与使用说明</h1>
-        <p>MealNote 是一个免费的个人饮食记录工具。更新日期：2026 年 12 月 23 日。</p>
+        <p>MealNote 是一个免费的个人饮食记录工具。更新日期：2026 年 12 月 24 日。</p>
 
         <h2 id="privacy">我们保存什么</h2>
         <ul>
@@ -28,13 +28,14 @@ export default async function PrivacyPage(): Promise<ReactNode> {
           <li>别的用户看不到你的记录。网站管理员维护服务器和备份时，技术上能接触到这些数据。</li>
           <li>我们不出售数据，也不拿去做广告。</li>
           <li>发送登录码时，邮件服务商 Resend 会处理你的邮箱地址。</li>
+          <li>语音输入由你的浏览器识别，有的浏览器会把声音发给它的厂商处理。我们只收到识别出的文字。</li>
           <li>选择用 Google 登录时，我们只向 Google 读取你的邮箱和账号编号，读不到邮件、联系人或密码。</li>
-          <li>为防止滥用，服务器会在内存里短时间记下访问地址，最多 24 小时，不写入数据库。</li>
+          <li>为防止滥用，登录时服务器会在内存里记下访问地址，用来计算最近 24 小时的次数；过期的在下次有人登录时清掉，不写入数据库。</li>
         </ul>
 
         <h2>保存多久，怎么删除</h2>
         <ul>
-          <li>餐食可以随时在记录里自己删除。备份里的旧副本最多保留 90 天。</li>
+          <li>餐食可以随时在记录里自己删除。备份里的旧副本一般保留 90 天。</li>
           <li>
             想删除整个账号，请联系网站管理员{contact ? `：${contact}` : ""}。请用登录的邮箱联系，方便确认是你本人。
           </li>

@@ -109,14 +109,29 @@ describe("sign-in by email", () => {
     expect(outside).toHaveBeenCalledTimes(50);
   });
 
-  it("says so when the email could not be sent, and does not count it", async () => {
-    outside.mockImplementation(async () => new Response("secret detail", { status: 500 }));
+  it("does not count an email that the provider refused", async () => {
+    outside.mockImplementation(async () => new Response("secret detail", { status: 422 }));
     for (let count: number = 0; count < 6; count += 1) {
       const response = await askCode("a@example.com");
       expect(response.status).toBe(503);
       expect(await response.text()).not.toContain("secret detail");
     }
     expect(database().prepare("SELECT count(*) AS n FROM login_codes").get()).toEqual({ n: 0 });
+  });
+
+  it.each([
+    ["the answer was lost", () => Promise.reject(new TypeError("fetch failed"))],
+    ["the provider had an error", async () => new Response("", { status: 500 })],
+  ])("counts an email that may have been sent because %s, and its code works", async (_label, reply) => {
+    outside.mockImplementation(reply);
+    const answers: number[] = [];
+    for (let count: number = 0; count < 6; count += 1) {
+      answers.push((await askCode("a@example.com")).status);
+    }
+    expect(answers).toEqual([503, 503, 503, 503, 503, 429]);
+    expect(outside).toHaveBeenCalledTimes(5);
+    const code: string = /[2-9A-Z]{4}-[2-9A-Z]{4}/.exec(sentMail().text)?.[0] ?? "";
+    expect((await app.login.POST(post("/api/auth/login", { code }))).status).toBe(200);
   });
 });
 
@@ -193,6 +208,8 @@ describe("sign-in with Google", () => {
       expect(attempt).toMatchObject({ location: `${ORIGIN}/?signin=google-failed`, signedIn: false });
     }
     expect(outside).not.toHaveBeenCalled();
+    // An old Google page must not break the sign-in that was started after it.
+    expect(attempts.map(({ cleared }) => cleared)).toEqual([false, false, false, false, true]);
   });
 
   it.each([

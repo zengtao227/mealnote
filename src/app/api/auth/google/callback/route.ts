@@ -17,16 +17,24 @@ export async function GET(request: Request): Promise<NextResponse> {
   const backToPage = (path: string): NextResponse => {
     const response: NextResponse = NextResponse.redirect(`${config.origin}${path}`, 303);
     response.headers.set("Cache-Control", "private, no-store");
-    response.headers.append("Set-Cookie", `${GOOGLE_COOKIE}=; Max-Age=0; ${COOKIE_ATTRIBUTES}`);
     return response;
   };
 
   const query: URLSearchParams = new URL(request.url).searchParams;
   const code: string | null = query.get("code");
   const state: string | undefined = readCookie(request, GOOGLE_COOKIE);
-  // Without this match somebody else could finish their own sign-in in this browser.
-  if (!code || !state || query.get("state") !== state) {
+  // Without this match somebody else could finish their own sign-in in this browser. The cookie
+  // stays: it may belong to a newer sign-in than the page that led here.
+  if (!state || query.get("state") !== state) {
     return backToPage("/?signin=google-failed");
+  }
+  const finish = (path: string): NextResponse => {
+    const response: NextResponse = backToPage(path);
+    response.headers.append("Set-Cookie", `${GOOGLE_COOKIE}=; Max-Age=0; ${COOKIE_ATTRIBUTES}`);
+    return response;
+  };
+  if (!code) {
+    return finish("/?signin=google-failed");
   }
 
   let login: Login | undefined;
@@ -35,12 +43,12 @@ export async function GET(request: Request): Promise<NextResponse> {
     login = signInWithGoogle(sharedDatabase(config.databasePath), identity);
   } catch (error: unknown) {
     console.error("Google 登录失败：", error instanceof Error ? error.name : "unknown");
-    return backToPage("/?signin=google-failed");
+    return finish("/?signin=google-failed");
   }
   if (!login) {
-    return backToPage("/?signin=use-code");
+    return finish("/?signin=use-code");
   }
-  const response: NextResponse = backToPage("/");
+  const response: NextResponse = finish("/");
   setSessionCookie(response, login.token);
   return response;
 }

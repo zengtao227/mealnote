@@ -1,9 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createUser,
   deleteUser,
   endSession,
+  finishRestore,
   findSessionUser,
   issueEmailCode,
   issueLoginCode,
@@ -228,6 +232,63 @@ describe("email accounts", () => {
     expect(listUsers(database)).toHaveLength(3);
   });
 
+  function byGoogle(subject: string, email: string): User | undefined {
+    return signInWithGoogle(database, { subject, email }, NOW)?.user;
+  }
+
+  it("gives an address that Google reassigned to its new holder, by Google and by code", () => {
+    const former = byGoogle("g1", "role@company.example");
+    const holder = byGoogle("g2", "role@company.example");
+    expect(holder?.id).not.toBe(former?.id);
+    expect(signInByEmail("role@company.example")).toEqual(holder);
+    expect(byGoogle("g1", "former@company.example")).toEqual(former);
+    expect(signInByEmail("former@company.example")).toEqual(former);
+  });
+
+  it("lets go of the old address as soon as Google reports a new one", () => {
+    const user = byGoogle("g1", "old@company.example");
+    expect(byGoogle("g1", "new@company.example")).toEqual(user);
+    expect(signInByEmail("new@company.example")).toEqual(user);
+    expect(signInByEmail("old@company.example")?.id).not.toBe(user?.id);
+  });
+
+  it("never merges two accounts when the new address already has one", () => {
+    const user = byGoogle("g1", "old@company.example");
+    const other = signInByEmail("new@company.example");
+    expect(byGoogle("g1", "new@company.example")).toEqual(user);
+    expect(signInByEmail("new@company.example")).toEqual(other);
+    expect(signInByEmail("old@company.example")?.id).not.toBe(user?.id);
+  });
+
+  it("takes a new address from the account of its former Google holder", () => {
+    const former = byGoogle("g1", "role@company.example");
+    const user = byGoogle("g2", "old@company.example");
+    expect(byGoogle("g2", "role@company.example")).toEqual(user);
+    expect(signInByEmail("role@company.example")).toEqual(user);
+    expect(byGoogle("g1", "former@company.example")).toEqual(former);
+  });
+
+  it("forgets the address of a deleted account, voids its codes and still counts the emails", () => {
+    const user = signInByEmail("gone@example.com");
+    const pending = issueEmailCode(database, "gone@example.com", NOW);
+    expect(deleteUser(database, user?.id ?? "", NOW)).toBe(true);
+    expect(redeemLoginCode(database, pending ?? "", NOW)).toBeUndefined();
+    const codes = database.prepare("SELECT * FROM login_codes").all();
+    expect(codes).toHaveLength(2);
+    expect(JSON.stringify(codes)).not.toContain("gone@example.com");
+  });
+
+  it("ends restored sessions and codes, and reports what was restored", () => {
+    const token = signIn(alice);
+    const { code } = issueLoginCode(database, bob.id, NOW);
+    expect(finishRestore(database, NOW)).toEqual([
+      { id: alice.id, display_name: "Alice", email: null, meals: 0 },
+      { id: bob.id, display_name: "Bob", email: null, meals: 0 },
+    ].sort((a, b) => a.id.localeCompare(b.id)));
+    expect(findSessionUser(database, token, NOW)).toBeUndefined();
+    expect(redeemLoginCode(database, code, NOW)).toBeUndefined();
+  });
+
   it("deletes one account with everything it owns", () => {
     const token: string = signIn(alice);
     issueLoginCode(database, alice.id, NOW);
@@ -244,14 +305,23 @@ describe("email accounts", () => {
   });
 
   it("upgrades a running database without losing users, sessions or meals", () => {
-    const old = openDatabase(":memory:", MIGRATIONS.slice(0, 2));
-    old.exec("INSERT INTO users VALUES ('u', 'kept', 'now')");
-    old.exec("INSERT INTO sessions VALUES ('s', 'u', 'hash', 'now', 'later', NULL)");
-    old.exec("BEGIN");
-    old.exec(MIGRATIONS[2]);
-    old.exec("COMMIT");
-    expect(listUsers(old)).toEqual([{ id: "u", display_name: "kept", email: null }]);
-    expect(listSessions(old, "u")).toHaveLength(1);
+    const directory: string = mkdtempSync(join(tmpdir(), "mealnote-upgrade-"));
+    const path: string = join(directory, "test.db");
+    const old = openDatabase(path, MIGRATIONS.slice(0, 2));
+    old.exec(`
+      INSERT INTO users VALUES ('u', 'kept', 'now');
+      INSERT INTO sessions VALUES ('s', 'u', 'hash', 'now', 'later', NULL);
+      INSERT INTO meals VALUES ('u', 'm', 'now', 'text', 'raw', '{"nutrition":{"items":[1]}}', 3, 'now', 'now');
+    `);
+    const before = ["sessions", "meals"].map((table) => old.prepare(`SELECT * FROM ${table}`).all());
     old.close();
+
+    const upgraded = openDatabase(path);
+    expect(listUsers(upgraded)).toEqual([{ id: "u", display_name: "kept", email: null }]);
+    expect(
+      ["sessions", "meals"].map((table) => upgraded.prepare(`SELECT * FROM ${table}`).all()),
+    ).toEqual(before);
+    upgraded.close();
+    rmSync(directory, { recursive: true, force: true });
   });
 });

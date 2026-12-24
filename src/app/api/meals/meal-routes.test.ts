@@ -184,7 +184,7 @@ describe("saving", () => {
 
     const stale = await call(alice, "PUT", `/${meal.id}`, content({ raw_input: "三", revision: 1 }));
     expect(stale.status).toBe(409);
-    expect(await stale.json()).toMatchObject({ code: "meal-changed", error: expect.stringContaining("修改") });
+    expect(await stale.json()).toMatchObject({ code: "meal-changed", meal: { raw_input: "二", revision: 2 } });
     expect(await listed(alice)).toMatchObject([{ raw_input: "二", revision: 2 }]);
   });
 
@@ -196,7 +196,9 @@ describe("saving", () => {
 
     const update = await call(alice, "PUT", `/${meal.id}`, content({ revision: 1 }));
     expect(update.status).toBe(409);
-    expect(await update.json()).toMatchObject({ code: "meal-changed", error: expect.stringContaining("删除") });
+    const answer = (await update.json()) as object;
+    expect(answer).toMatchObject({ code: "meal-changed", error: expect.stringContaining("删除") });
+    expect(answer).not.toHaveProperty("meal");
     expect(storedRows()).toEqual([]);
   });
 
@@ -249,7 +251,9 @@ describe("access", () => {
     const before = storedRows();
 
     expect(await listed(bob)).toEqual([]);
-    expect((await call(bob, "PUT", `/${meal.id}`, content({ revision: 1 }))).status).toBe(409);
+    const refused = await call(bob, "PUT", `/${meal.id}`, content({ revision: 1 }));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).not.toHaveProperty("meal");
     expect((await call(bob, "DELETE", `/${meal.id}`)).status).toBe(404);
     expect(storedRows()).toEqual(before);
 

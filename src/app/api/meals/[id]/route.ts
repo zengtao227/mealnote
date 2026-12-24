@@ -28,11 +28,10 @@ export async function PUT(request: Request, context: MealRouteContext): Promise<
       toMealContent(input),
     );
     if (result.status === "conflict") {
-      const reason: string = result.current ? "已在别处修改，没有覆盖" : "已在别处删除，没有更新";
-      return privateJson(
-        { error: `这一餐${reason}。再点一次保存，会把现在的内容另记为一餐。`, code: "meal-changed" },
-        409,
-      );
+      const error: string = result.current
+        ? "没有覆盖：这一餐已经有更新的记录。"
+        : "这一餐已在别处删除，没有更新。再点一次保存，会把现在的内容另记为一餐。";
+      return privateJson({ error, code: "meal-changed", meal: result.current }, 409);
     }
     return privateJson({ meal: result.meal });
   } catch (error: unknown) {

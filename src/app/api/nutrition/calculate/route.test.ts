@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MealItemAnalysis } from "@/lib/ai/meal-analysis-schema";
 import { POST } from "@/app/api/nutrition/calculate/route";
+import * as access from "@/lib/server/request-access";
 import {
   acknowledgeNutritionItem,
   createNutritionInputItem,
@@ -27,7 +28,21 @@ function nutritionRequest(items: unknown[]): Request {
   });
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("POST /api/nutrition/calculate", () => {
+  it("does not leak database errors", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(access, "checkWriteAccess").mockImplementation(() => {
+      throw new Error("database is not open");
+    });
+    const response = await POST(nutritionRequest([]));
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("database");
+  });
+
   it("returns 422 while a required confirmation is still pending", async () => {
     const pending = createNutritionInputItem({
       ...riceAnalysis,

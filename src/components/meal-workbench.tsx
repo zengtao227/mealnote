@@ -86,6 +86,8 @@ interface MealDraft {
   saved: boolean;
   /** Set by the server; the local demo has none. */
   revision?: number;
+  /** A newer version is stored; the user chooses between updating it and recording another meal. */
+  conflict?: boolean;
 }
 
 /** Today and the day being viewed are kept apart: the summary always shows today. */
@@ -211,6 +213,8 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
   const recordsGuardRef = useRef<RequestRevisionGuard>(new RequestRevisionGuard());
   const mealStoreRef = useRef<MealStore | undefined>(undefined);
   const mealDraftIdRef = useRef<string | undefined>(undefined);
+  /** Unset while the page follows today. Outlives a failed read, so that a retry shows the same day. */
+  const viewedDayRef = useRef<string | undefined>(undefined);
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [profileName, setProfileName] = useState<string | null>(null);
   const [loginName, setLoginName] = useState<string>("");
@@ -290,6 +294,7 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
 
   const recheckAccount = useEffectEvent(async (): Promise<void> => {
     const shownAccountId: string | undefined = draftOwnerIdRef.current;
+    const store: MealStore | undefined = mealStoreRef.current;
     if (document.visibilityState !== "visible" || !profileName) {
       return;
     }
@@ -301,14 +306,15 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
       // Offline: the server still checks the account on every request.
       return;
     }
-    if (draftOwnerIdRef.current !== shownAccountId) {
+    // Signing in again opens a new store, also for the same account.
+    if (mealStoreRef.current !== store) {
       return;
     }
     if (body.user && body.user.id !== shownAccountId) {
       switchAccount(body.user);
     } else if (!handleAccountProblem(body) && body.user) {
       // Coming back to the page: other devices may have saved meals, or midnight has passed.
-      void loadRecords(viewedDay());
+      void loadRecords(viewedDayRef.current);
     }
   });
 
@@ -405,12 +411,9 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
   function closeMealStore(): void {
     mealStoreRef.current = undefined;
     recordsGuardRef.current.invalidate();
+    viewedDayRef.current = undefined;
     setRecords(undefined);
     setRecordsError(undefined);
-  }
-
-  function viewedDay(): string | undefined {
-    return records && records.day !== records.today ? records.day : undefined;
   }
 
   async function loadRecords(requestedDay?: string): Promise<void> {
@@ -421,6 +424,7 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     const requestToken: RequestRevisionToken = recordsGuardRef.current.begin();
     const today: string = localDay(new Date());
     const day: string = requestedDay ?? today;
+    viewedDayRef.current = day === today ? undefined : day;
     try {
       const [todayMeals, dayMeals] = await Promise.all([
         store.list(today),
@@ -432,6 +436,8 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
       }
     } catch (storeError: unknown) {
       if (recordsGuardRef.current.isCurrent(requestToken) && !handleStoreAccountError(storeError)) {
+        // Older records would look like an answer, for example "nothing recorded" after a save.
+        setRecords(undefined);
         setRecordsError(mealStoreErrorMessage(storeError));
       }
     }
@@ -466,6 +472,8 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     if (body.code !== "signed-out") {
       return false;
     }
+    cancelRequests();
+    closeMealStore();
     setProfileName(null);
     setError("登录已失效。用同一账号重新登录后，这一餐还在。");
     return true;
@@ -518,12 +526,19 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     resetMeal();
   }
 
-  function resetMeal(): void {
+  /** Late answers no longer count. The meal being recorded stays as it is. */
+  function cancelRequests(): void {
     analysisGuardRef.current.invalidate();
     calculationGuardRef.current.invalidate();
     saveGuardRef.current.invalidate();
-    setIsSaving(false);
     speechRecognitionRef.current?.stop();
+    setIsSaving(false);
+    setIsLoading(false);
+    setIsListening(false);
+  }
+
+  function resetMeal(): void {
+    cancelRequests();
     setStage("input");
     setInputMode("text");
     setMealText("");
@@ -536,8 +551,6 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     setError(undefined);
     setMealDraft(undefined);
     setSavedDay(undefined);
-    setIsLoading(false);
-    setIsListening(false);
     setCatalogSearchOpen(false);
     setCatalogQuery("");
     setCatalogAddedFoodName(undefined);
@@ -886,9 +899,20 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     }
   }
 
-  async function saveCurrentMeal(): Promise<void> {
+  function saveAsNewMeal(draft: MealDraft): void {
+    const newDraft: MealDraft = {
+      id: crypto.randomUUID(),
+      created_at: draft.created_at,
+      saved: false,
+    };
+    // Kept before saving: a retry after a lost answer must not record a third meal.
+    setMealDraft(newDraft);
+    void saveMealDraft(newDraft);
+  }
+
+  async function saveMealDraft(draft: MealDraft | undefined): Promise<void> {
     const store: MealStore | undefined = mealStoreRef.current;
-    if (!store || !analysis || !nutrition || !mealDraft || savedDay || isSaving) {
+    if (!store || !analysis || !nutrition || !draft || savedDay || isSaving) {
       return;
     }
     const requestToken: RequestRevisionToken = saveGuardRef.current.begin();
@@ -897,26 +921,26 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
     try {
       const { revision } = await store.save({
         meal: {
-          id: mealDraft.id,
-          created_at: mealDraft.created_at,
+          id: draft.id,
+          created_at: draft.created_at,
           input_text: mealText,
           nutrition,
         },
-        saved: mealDraft.saved,
-        revision: mealDraft.revision,
+        saved: draft.saved,
+        revision: draft.revision,
         input_source: deriveSource(inputMode, Boolean(imageDataUrl)),
-        items: analysis.items.map((draft: ReviewDraftItem) => draft.input),
+        items: analysis.items.map((item: ReviewDraftItem) => item.input),
         version: nutritionVersion,
       });
       if (!saveGuardRef.current.isCurrent(requestToken)) {
         return;
       }
-      setMealDraft({ ...mealDraft, saved: true, revision });
-      setSavedDay(localDay(new Date(mealDraft.created_at)));
-      void loadRecords(viewedDay());
+      setMealDraft({ ...draft, saved: true, revision, conflict: false });
+      setSavedDay(localDay(new Date(draft.created_at)));
+      void loadRecords(viewedDayRef.current);
     } catch (storeError: unknown) {
       if (saveGuardRef.current.isCurrent(requestToken) && !handleStoreAccountError(storeError)) {
-        handleSaveError(storeError, mealDraft);
+        handleSaveError(storeError, draft);
       }
     } finally {
       if (saveGuardRef.current.finish(requestToken)) {
@@ -934,10 +958,30 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
       case "already-exists":
         setMealDraft({ ...draft, saved: true, revision: storeError.details.revision });
         break;
-      case "changed-elsewhere":
+      case "changed-elsewhere": {
+        const stored = storeError.details.meal;
+        if (stored) {
+          const foods: string = stored.snapshot.nutrition.items
+            .map((item) => `${item.matched_profile_name} ${item.estimated_grams}g`)
+            .join("、");
+          setError(
+            `${storeError.message}已保存的是：${foods}，约 ${stored.snapshot.nutrition.totals.kcal} kcal。请选择用现在的内容更新它，还是另记一餐。`,
+          );
+          setMealDraft({ ...draft, revision: stored.revision, conflict: true });
+        }
+        void loadRecords(viewedDayRef.current);
+        break;
+      }
+      case "removed-elsewhere":
         // Only a further explicit save may record it, as a new meal.
-        setMealDraft({ ...draft, id: crypto.randomUUID(), saved: false, revision: undefined });
-        void loadRecords(viewedDay());
+        setMealDraft({
+          ...draft,
+          id: crypto.randomUUID(),
+          saved: false,
+          revision: undefined,
+          conflict: false,
+        });
+        void loadRecords(viewedDayRef.current);
         break;
       case "nutrition-changed":
         setNutrition(undefined);
@@ -959,7 +1003,7 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
       if (mealDraftIdRef.current === mealId) {
         resetMeal();
       }
-      await loadRecords(viewedDay());
+      await loadRecords(viewedDayRef.current);
     } catch (storeError: unknown) {
       if (mealStoreRef.current === store && !handleStoreAccountError(storeError)) {
         setRecordsError(mealStoreErrorMessage(storeError));
@@ -1051,7 +1095,7 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
       {recordsError ? (
         <div>
           <InlineMessage tone="error" message={recordsError} />
-          <button className="text-button" type="button" onClick={() => void loadRecords(viewedDay())}>重新读取记录</button>
+          <button className="text-button" type="button" onClick={() => void loadRecords(viewedDayRef.current)}>重新读取记录</button>
         </div>
       ) : null}
       {records ? (
@@ -1397,9 +1441,14 @@ export function MealWorkbench({ mode, signInMethods, signInNotice }: MealWorkben
             {error ? <InlineMessage tone="error" message={error} /> : null}
             {savedDay ? <InlineMessage tone="success" message={savedDay === records?.today ? "已经保存到今天的汇总。" : `已经保存到 ${savedDay} 的记录。`} /> : null}
             <div className="result-actions">
-              <button className="primary-button" type="button" onClick={saveCurrentMeal} disabled={savedDay !== undefined || isSaving}>
+              <button className="primary-button" type="button" onClick={() => void saveMealDraft(mealDraft)} disabled={savedDay !== undefined || isSaving}>
                 <Save size={19} />{saveButtonLabel}
               </button>
+              {mealDraft?.conflict ? (
+                <button className="secondary-button" type="button" onClick={() => saveAsNewMeal(mealDraft)} disabled={isSaving}>
+                  <Plus size={19} />另记一餐
+                </button>
+              ) : null}
               <button className="secondary-button" type="button" onClick={resetMeal} disabled={isSaving}>
                 <Plus size={19} />记下一餐
               </button>

@@ -1,6 +1,9 @@
 import type { MailConfig } from "@/lib/server/config";
 
-/** Throws when the provider did not accept the message. Neither address nor code is logged. */
+/** The provider said no, so nothing was sent. After any other failure the email may still arrive. */
+export class MailRefusedError extends Error {}
+
+/** Throws unless the provider accepted the message. Neither address nor code is logged. */
 export async function sendLoginMail(mail: MailConfig, email: string, code: string): Promise<void> {
   const response: Response = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -17,6 +20,7 @@ export async function sendLoginMail(mail: MailConfig, email: string, code: strin
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    throw new Error(`mail provider answered ${response.status}`);
+    const message: string = `mail provider answered ${response.status}`;
+    throw response.status < 500 ? new MailRefusedError(message) : new Error(message);
   }
 }

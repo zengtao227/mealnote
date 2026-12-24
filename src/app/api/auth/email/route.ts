@@ -2,7 +2,7 @@ import type { NextResponse } from "next/server";
 import { z } from "zod";
 import { readJsonBody } from "@/lib/http/read-json-body";
 import { discardLoginCode, issueEmailCode, normalizeEmail, SourceLimit } from "@/lib/server/auth";
-import { sendLoginMail } from "@/lib/server/login-mail";
+import { MailRefusedError, sendLoginMail } from "@/lib/server/login-mail";
 import { privateJson, rejectCrossSite, requestSource } from "@/lib/server/request-access";
 import { serverConfig, sharedDatabase } from "@/lib/server/runtime";
 
@@ -43,9 +43,12 @@ export async function POST(request: Request): Promise<NextResponse> {
   try {
     await sendLoginMail(config.mail, email, code);
   } catch (error: unknown) {
-    discardLoginCode(database, code);
     console.error("登录邮件没有发出：", error instanceof Error ? error.message : "unknown");
-    return privateJson({ error: "登录邮件没有发出去，请稍后再试。" }, 503);
+    if (error instanceof MailRefusedError) {
+      discardLoginCode(database, code);
+      return privateJson({ error: "登录邮件没有发出去，请稍后再试。" }, 503);
+    }
+    return privateJson({ error: "不确定登录邮件有没有发出去。请先看看邮箱，没收到再重试。" }, 503);
   }
   return privateJson({ ok: true });
 }

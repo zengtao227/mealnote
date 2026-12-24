@@ -59,7 +59,7 @@ describe("local meal store", () => {
   it("tells a meal removed elsewhere from other failures", async () => {
     const store = createLocalMealStore(memoryStorage(), "t");
     await expect(store.save(toSave({ saved: true }))).rejects.toMatchObject({
-      kind: "changed-elsewhere",
+      kind: "removed-elsewhere",
     });
     await store.save(toSave());
     await expect(store.save(toSave())).rejects.toMatchObject({ kind: "failed" });
@@ -95,7 +95,8 @@ describe("account meal store", () => {
     [401, { code: "signed-out" }, "account"],
     [409, { code: "account-changed", user: { id: "bob" } }, "account"],
     [409, { code: "meal-exists", revision: 3 }, "already-exists"],
-    [409, { code: "meal-changed" }, "changed-elsewhere"],
+    [409, { code: "meal-changed", meal: { revision: 2 } }, "changed-elsewhere"],
+    [409, { code: "meal-changed" }, "removed-elsewhere"],
     [409, { code: "nutrition-changed" }, "nutrition-changed"],
     [500, { error: "出错" }, "failed"],
   ])("maps %i %j to %s", async (status, body, kind) => {

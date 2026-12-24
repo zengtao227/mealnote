@@ -40,21 +40,34 @@ export interface MealToSave {
 export type MealStoreErrorKind =
   /** An earlier first save did arrive; saving again updates it. */
   | "already-exists"
-  /** The saved meal was edited or removed elsewhere; saving again records a new one. */
+  /** A newer version is stored, perhaps from an update whose answer was lost. The user decides. */
   | "changed-elsewhere"
+  /** Saving again records a new one. */
+  | "removed-elsewhere"
   | "nutrition-changed"
   | "account"
   | "failed";
 
+interface AccountMeal {
+  id: string;
+  eaten_at: string;
+  raw_input: string;
+  snapshot: { nutrition: SavedMeal["nutrition"] };
+  revision: number;
+}
+
+interface MealApiResponse extends AccountProblem {
+  meal?: AccountMeal;
+  meals?: AccountMeal[];
+  revision?: number;
+  error?: string;
+}
+
 export class MealStoreError extends Error {
   readonly kind: MealStoreErrorKind;
-  readonly details: AccountProblem & { revision?: number };
+  readonly details: MealApiResponse;
 
-  constructor(
-    kind: MealStoreErrorKind,
-    message: string,
-    details: AccountProblem & { revision?: number } = {},
-  ) {
+  constructor(kind: MealStoreErrorKind, message: string, details: MealApiResponse = {}) {
     super(message);
     this.name = "MealStoreError";
     this.kind = kind;
@@ -88,7 +101,7 @@ export function createLocalMealStore(storage: LocalStorageLike, profileName: str
         const removedElsewhere: boolean =
           saved && error instanceof LocalPersistenceError && error.code === "conflict";
         throw new MealStoreError(
-          removedElsewhere ? "changed-elsewhere" : "failed",
+          removedElsewhere ? "removed-elsewhere" : "failed",
           localPersistenceErrorMessage(error),
         );
       }
@@ -108,26 +121,11 @@ export function createLocalMealStore(storage: LocalStorageLike, profileName: str
   };
 }
 
-interface AccountMeal {
-  id: string;
-  eaten_at: string;
-  raw_input: string;
-  snapshot: { nutrition: SavedMeal["nutrition"] };
-  revision: number;
-}
-
-interface MealApiResponse extends AccountProblem {
-  meal?: AccountMeal;
-  meals?: AccountMeal[];
-  revision?: number;
-  error?: string;
-}
-
 const ERROR_KINDS: Readonly<Record<string, MealStoreErrorKind>> = {
   "signed-out": "account",
   "account-changed": "account",
   "meal-exists": "already-exists",
-  "meal-changed": "changed-elsewhere",
+  "meal-changed": "removed-elsewhere",
   "nutrition-changed": "nutrition-changed",
 };
 
@@ -152,9 +150,10 @@ export function createAccountMealStore(accountId: string): MealStore {
       throw new MealStoreError("failed", `${failure}请检查网络后重试。`);
     }
     if (!response.ok) {
+      const kind: MealStoreErrorKind | undefined = ERROR_KINDS[answer.code ?? ""];
       throw new MealStoreError(
-        ERROR_KINDS[answer.code ?? ""] ?? "failed",
-        ERROR_KINDS[answer.code ?? ""] ? answer.error ?? failure : `${failure}${answer.error ?? ""}`,
+        kind === "removed-elsewhere" && answer.meal ? "changed-elsewhere" : kind ?? "failed",
+        kind ? answer.error ?? failure : `${failure}${answer.error ?? ""}`,
         answer,
       );
     }
